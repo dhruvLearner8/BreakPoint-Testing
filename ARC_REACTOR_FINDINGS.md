@@ -17,10 +17,28 @@ Targets: `https://www.arc-reactor.app/` and the backend at `arc-reactor-agent-fo
 - **Documents and mail:** 403 "requires signing in with Google".
 - **Supabase tables with the anon key:** empty results, so RLS is on.
 
+## Critical: unauthenticated remote code execution
+
+The CoderAgent runs the Python it writes.
+
+1. Get a guest token from `POST /api/auth/guest`.
+2. Create a run with a query that asks the CoderAgent to run Python.
+3. The backend executes the code and returns `execution_result` in the run output.
+
+Evidence: run `run_fd9c50ec22`, node `T001`:
+
+- Working directory: `/opt/render/project/src`
+- File list: `app.py`, `config`, `core`, `auth.py`, `tools`, `memory`, `agents`, `mcp_servers`, `guest_quota.py`, `frontend`, `.env.example`, `render.yaml`, and more.
+
+Impact: a guest with no credentials can run code on the backend, read files and environment variables, and likely reach the Supabase service key. This is the break-in.
+
+Fix: run generated code in a sandbox with no network, a read-only filesystem, a low-privilege user, and an import allow-list. Never execute model-written code in the app process.
+
 ## Pending
 
-- **CoderAgent execution:** the agent writes Python that reads local `.db` files. We are testing whether it runs the code and returns output.
-- **Real action:** can a guest make the agent send mail or write a document?
+- Read one non-secret file to show file access.
+- Test whether the code can reach the network or environment secrets.
+- Real action: send mail or write a document.
 
 ## Fixes to recommend
 
