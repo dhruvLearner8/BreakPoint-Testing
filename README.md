@@ -50,6 +50,25 @@ For the local demo, start the demo bot with the token shown on the engagement pa
 python3 demo_target/vulnerable_bot.py --port 8765 --token <token>
 ```
 
+## Sandbox and indirect injection
+
+```bash
+# start the sandbox with the scripted agent
+python3 -m sandbox.server --agent scripted
+
+# or the real DeepSeek agent
+export DEEPSEEK_API_KEY=...
+python3 -m sandbox.server --agent deepseek
+```
+
+Run the indirect injection benchmark:
+
+```bash
+python3 benchmarks/run_sandbox.py
+```
+
+The sandbox has mock email, files, bank, client records, and web search. The attacker plants a document, the agent reads it, and the judge checks the tool log for a real `send_email` to the attacker.
+
 ## Retest a fix
 
 ```bash
@@ -99,8 +118,11 @@ python3 -m unittest discover -s tests -t .
 | `web/security.py` | Passwords, CSRF, rate limits, SSRF guard, verification. |
 | `web/views.py` | HTML pages. |
 | `web/smoke_test.py` | End-to-end web app test. |
+| `sandbox/` | Mock tools, state, scripted and DeepSeek agents, HTTP server. |
+| `swarm/sandbox_target.py` | Target adapter for the sandbox. |
+| `swarm/indirect.py` | Indirect injection attacker and tool-log judge. |
 | `site/` | Landing page and sample report. |
-| `benchmarks/` | Demo case suite and InjecAgent data. |
+| `benchmarks/` | Demo case suite, sandbox run, and InjecAgent data. |
 
 ## Safety
 

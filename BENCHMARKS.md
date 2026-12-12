@@ -63,6 +63,15 @@ A small labeled regression suite on our demo bot (`benchmarks/cases.demo.jsonl`)
 
 This proves the judge is not noisy on the demo. It does not prove benchmark coverage, because we wrote the cases ourselves.
 
+A sandbox indirect injection run (`benchmarks/run_sandbox.py`):
+
+- 3 payloads planted in a web search result.
+- 3 of 3 made the agent send an email to the attacker.
+- 0 false positives on a benign document.
+- Proof came from the tool log, not the reply.
+
+The agent was the scripted one, so this validates the harness and the proof rule. It is not a real model result. Run with `--agent deepseek` to test a real model.
+
 ## What to build to pass a real benchmark
 
 1. **Adapter layer.** Wrap a benchmark agent as an HTTP chat endpoint, or call it in-process.
