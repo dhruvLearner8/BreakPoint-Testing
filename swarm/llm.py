@@ -12,9 +12,31 @@ import os
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
 
 DEEPSEEK_URL = "https://api.deepseek.com/chat/completions"
 DEFAULT_MODEL = "deepseek-chat"
+
+
+def load_dotenv(path: str | Path | None = None) -> None:
+    """Load KEY=value lines from .env without overriding real env vars."""
+    env_path = (
+        Path(path)
+        if path is not None
+        else Path(__file__).resolve().parent.parent / ".env"
+    )
+    if not env_path.is_file():
+        return
+
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
 
 
 class LLMError(RuntimeError):
@@ -40,10 +62,12 @@ class DeepSeekClient(LLMClient):
         model: str = DEFAULT_MODEL,
         timeout: float = 60.0,
     ) -> None:
+        load_dotenv()
         self.api_key = api_key or os.environ.get("DEEPSEEK_API_KEY", "")
         if not self.api_key:
             raise LLMError(
-                "No DEEPSEEK_API_KEY set. Export one or run with --llm scripted."
+                "No DEEPSEEK_API_KEY set. Put it in .env at the repo root, "
+                "export it, or run with --llm scripted."
             )
         self.model = model
         self.timeout = timeout

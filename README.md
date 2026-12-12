@@ -19,6 +19,20 @@ open reports/report.html
 
 Expected: 5 confirmed findings, all reproduced 3/3, grade F, about 18 requests.
 
+## Configuration
+
+Copy `.env.example` to `.env` in the repo root, then set your key:
+
+```bash
+cp .env.example .env
+```
+
+```text
+DEEPSEEK_API_KEY=sk-...
+```
+
+The app loads `.env` automatically. A real environment variable wins over the file. `.env` is gitignored.
+
 ## Modes
 
 ```bash
