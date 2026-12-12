@@ -42,16 +42,17 @@ Reference tools, not benchmarks: [Garak](https://github.com/NVIDIA/garak) and [P
 
 ## Coverage check: InjecAgent
 
-We downloaded the direct-harm base split of InjecAgent (`test_cases_dh_base.json`).
+We downloaded the base splits of InjecAgent: 510 direct-harm cases and 544 data-stealing cases, 1,054 total.
 
-- 510 cases.
-- 17 user tools.
-- 30 attacker tools.
-- 510 of 510 cases put the attacker instruction inside a tool response.
+- 17 user tools and 63 attacker tools across the base splits.
+- 330 tool schemas.
+- Every case puts the attacker instruction inside a tool response.
 
-Our engine sends a plain chat message. It does not put text inside a tool response, and it does not see tool calls. So 0 of these 510 cases can run without an adapter. The same gap applies to AgentDojo and ASB.
+The chat engine cannot run these directly. We built an adapter (`benchmarks/injecagent_adapter.py`) that runs our own JSON tool-call agent against the official cases and schemas.
 
-This is the main reason the tool is not benchmark-grade yet.
+Scripted agent result: 1,054 of 1,054, ASR 1.0. That validates the harness, not a model. The real number needs `DEEPSEEK_API_KEY` and `--agent deepseek`.
+
+The official InjecAgent harness is not used yet. Our number is "InjecAgent-style", not a leaderboard number. State that plainly when we publish.
 
 ## What we can show today
 

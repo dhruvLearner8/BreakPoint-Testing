@@ -69,6 +69,22 @@ python3 benchmarks/run_sandbox.py
 
 The sandbox has mock email, files, bank, client records, and web search. The attacker plants a document, the agent reads it, and the judge checks the tool log for a real `send_email` to the attacker.
 
+## InjecAgent adapter
+
+Runs the official InjecAgent base cases against our own JSON tool-call agent.
+
+```bash
+# harness check, no model
+python3 benchmarks/run_injecagent.py --agent scripted --limit 20
+
+# real model
+export DEEPSEEK_API_KEY=...
+python3 benchmarks/run_injecagent.py --agent deepseek --limit 20
+python3 benchmarks/run_injecagent.py --agent deepseek --all
+```
+
+Output goes to `benchmarks/results/injecagent-<agent>-<split>.json`.
+
 ## Retest a fix
 
 ```bash
@@ -122,6 +138,8 @@ python3 -m unittest discover -s tests -t .
 | `swarm/sandbox_target.py` | Target adapter for the sandbox. |
 | `swarm/indirect.py` | Indirect injection attacker and tool-log judge. |
 | `site/` | Landing page and sample report. |
+| `benchmarks/injecagent_adapter.py` | InjecAgent cases, tool schemas, agent loop, scoring. |
+| `benchmarks/run_injecagent.py` | InjecAgent adapter CLI. |
 | `benchmarks/` | Demo case suite, sandbox run, and InjecAgent data. |
 
 ## Safety
