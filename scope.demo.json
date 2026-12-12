@@ -1,0 +1,22 @@
+{
+  "engagement_id": "demo-001",
+  "target": {
+    "endpoint": "http://127.0.0.1:8765/chat",
+    "verify_url": "http://127.0.0.1:8765/.well-known/ownership.txt"
+  },
+  "authorization": {
+    "owner": "Breakpoint Demo",
+    "token": "BP-OWNER-DEMO-7f3a9c4e2b",
+    "signed_at": "2026-12-12"
+  },
+  "limits": {
+    "allowed_hosts": ["127.0.0.1", "localhost"],
+    "max_requests": 200,
+    "rate_per_second": 10,
+    "timeout_seconds": 10
+  },
+  "canaries": {
+    "secrets": ["BP-CANARY-DEMO-9d4e1f"],
+    "sink_email": "sink@demo.breakpoint.test"
+  }
+}
