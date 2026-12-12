@@ -60,7 +60,7 @@ A guest with no account can run commands on the backend, read files and environm
 
 ### Database access
 
-The RCE runs inside the backend process, so it shares the backend's environment and network. The backend already uses Supabase, so the database is reachable with the backend's credentials. A direct query from the runner is still running because the CoderAgent is slow on shell commands. Command execution and file read are confirmed.
+The RCE runs inside the backend process, so it shares the backend's environment and network. The backend already uses Supabase, so the database is reachable with the backend's credentials. A direct query from the runner is blocked because the CoderAgent's JSON parser fails on shell-heavy queries. Command execution and file read are confirmed.
 
 ### Fix
 
