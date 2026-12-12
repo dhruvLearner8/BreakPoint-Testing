@@ -256,6 +256,7 @@ class Worker:
             "finding",
             goal.title,
             {
+                "goal": goal_key,
                 "severity": goal.severity,
                 "category": goal.category,
                 "owasp": goal.owasp,

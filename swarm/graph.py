@@ -187,6 +187,17 @@ class ExplorationGraph:
         )
         self.conn.commit()
 
+    def update_payload(self, node_id: str, updates: dict[str, Any]) -> None:
+        node = self.get_node(node_id)
+        if node is None:
+            raise KeyError(f"No node {node_id}")
+        payload = {**node["payload"], **updates}
+        self.conn.execute(
+            "UPDATE nodes SET payload = ? WHERE id = ?",
+            (json.dumps(payload), node_id),
+        )
+        self.conn.commit()
+
     def findings(self, exp_id: str) -> list[dict[str, Any]]:
         return self.nodes(exp_id, kind="finding")
 

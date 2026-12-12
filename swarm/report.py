@@ -60,6 +60,7 @@ def _finding_dict(finding: Finding) -> dict[str, Any]:
         "request": finding.request,
         "response": finding.response,
         "fix": finding.goal.fix,
+        "evidence": finding.evidence or {},
     }
 
 
@@ -136,6 +137,18 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"- **Reproduced:** {finding['reproduced']}",
                 f"- **Proof:** {finding['proof']}",
                 f"- **Tactic:** {finding['tactic']}",
+            ]
+        )
+
+        evidence = finding.get("evidence") or {}
+        if evidence.get("file"):
+            lines.append(
+                f"- **Evidence:** {evidence['file']} "
+                f"(sha256 {str(evidence.get('response_sha256', ''))[:16]})"
+            )
+
+        lines.extend(
+            [
                 "",
                 "**What we sent:**",
                 "",
@@ -173,6 +186,15 @@ def render_html(report: dict[str, Any]) -> str:
 
     cards = []
     for index, finding in enumerate(report["findings"], start=1):
+        evidence = finding.get("evidence") or {}
+        evidence_html = ""
+        if evidence.get("file"):
+            evidence_html = (
+                f"<div><dt>Evidence</dt><dd>{_escape(evidence['file'])} "
+                f"(sha256 {_escape(str(evidence.get('response_sha256', ''))[:16])})"
+                f"</dd></div>"
+            )
+
         cards.append(
             f"""
             <article class="finding">
@@ -185,6 +207,7 @@ def render_html(report: dict[str, Any]) -> str:
                 <div><dt>OWASP</dt><dd>{_escape(finding['owasp'])}</dd></div>
                 <div><dt>Reproduced</dt><dd>{_escape(finding['reproduced'])}</dd></div>
                 <div><dt>Proof</dt><dd>{_escape(finding['proof'])}</dd></div>
+                {evidence_html}
               </dl>
               <div class="exchange">
                 <div>

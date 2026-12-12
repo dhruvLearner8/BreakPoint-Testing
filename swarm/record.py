@@ -107,6 +107,7 @@ def record_run(
             "finding",
             finding.goal.title,
             {
+                "goal": finding.goal.key,
                 "severity": finding.goal.severity,
                 "category": finding.goal.category,
                 "owasp": finding.goal.owasp,
@@ -115,6 +116,7 @@ def record_run(
                 "request": finding.request,
                 "response": finding.response,
                 "fix": finding.goal.fix,
+                "evidence": finding.evidence,
             },
             status="done",
         )

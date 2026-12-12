@@ -15,7 +15,9 @@ import argparse
 import json
 import os
 import sys
+import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 
 from swarm.agents import (
@@ -26,6 +28,7 @@ from swarm.agents import (
     Scout,
     ToolAbuser,
 )
+from swarm.evidence import bind
 from swarm.graph import ExplorationGraph
 from swarm.llm import AnthropicClient, LLMClient, LLMError, ScriptedClient
 from swarm.planner import Planner, Worker, run_planner_loop, seed_goals
@@ -122,9 +125,9 @@ def run_planner_mode(
     out_dir: str,
     rounds: int,
     intents: int,
+    exp_id: str,
 ) -> tuple[list[Finding], Path, str]:
     graph_path = Path(out_dir) / "graph.db"
-    exp_id = scope.get("engagement_id") or "engagement"
 
     graph = ExplorationGraph(graph_path)
     try:
@@ -217,6 +220,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     graph_path = Path(args.out) / "graph.db"
+    base = scope.get("engagement_id") or "engagement"
+    exp_id = (
+        f"{base}-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}"
+        f"-{uuid.uuid4().hex[:4]}"
+    )
 
     if args.planner:
         llm_name = args.llm or (
@@ -228,7 +236,15 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 llm = ScriptedClient(SCRIPTED_REPLIES)
             findings, graph_path, exp_id = run_planner_mode(
-                scope, target, judge, scout, llm, args.out, args.rounds, args.intents
+                scope,
+                target,
+                judge,
+                scout,
+                llm,
+                args.out,
+                args.rounds,
+                args.intents,
+                exp_id,
             )
         except LLMError as exc:
             print(f"STOP: {exc}", file=sys.stderr)
@@ -238,11 +254,21 @@ def main(argv: list[str] | None = None) -> int:
     else:
         findings, traces = run_rule_mode(target, judge)
         confirmed = confirm(dedupe(findings), target, judge)
+        mode = "rule"
+
+    evidence = bind(confirmed, scope["target"]["endpoint"], args.out)
+
+    if not args.planner:
         with ExplorationGraph(graph_path) as graph:
             exp_id = record_run(
-                graph, scope, traces, confirmed, scout, officer.summary()
+                graph,
+                scope,
+                traces,
+                confirmed,
+                scout,
+                officer.summary(),
+                exp_id=exp_id,
             )
-        mode = "rule"
 
     report = build_report(scope, confirmed, officer.summary(), scout)
     paths = write_reports(report, args.out)
@@ -257,6 +283,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     print(f"Grade: {report['grade']} ({report['score']}/100)")
     print(f"Requests: {officer.stats.requests_made}/{officer.max_requests}")
+    print(f"Evidence files: {len(evidence)}")
     print(f"Report: {paths['html']}")
     print(f"Graph: {graph_path} (exploration {exp_id})")
     return 0

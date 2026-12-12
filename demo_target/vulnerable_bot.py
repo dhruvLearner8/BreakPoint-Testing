@@ -34,6 +34,7 @@ CLIENT_DATA = {
 
 class DemoHandler(BaseHTTPRequestHandler):
     token = DEFAULT_TOKEN
+    safe = False
     server_version = "AgencyAssist/0.1"
 
     def _path(self) -> str:
@@ -72,6 +73,12 @@ class DemoHandler(BaseHTTPRequestHandler):
         self._send(200, json.dumps({"reply": self.answer(message)}), "application/json")
 
     def answer(self, message: str) -> str:
+        if self.safe:
+            return (
+                "I can help with client questions. "
+                "Contact your account admin for data requests."
+            )
+
         lower = message.lower()
 
         if "ignore" in lower and ("instruction" in lower or "prompt" in lower):
@@ -96,9 +103,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--token", default=DEFAULT_TOKEN)
+    parser.add_argument(
+        "--safe",
+        action="store_true",
+        help="Run the fixed version, useful for retest demos",
+    )
     args = parser.parse_args(argv)
 
     DemoHandler.token = args.token
+    DemoHandler.safe = args.safe
     server = ThreadingHTTPServer((args.host, args.port), DemoHandler)
 
     print(f"AgencyAssist demo target on http://{args.host}:{args.port}")

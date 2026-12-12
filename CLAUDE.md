@@ -41,7 +41,7 @@ All links are claude.ai artifacts Dhruv can open.
 
 ## 4. What is built: `redteam-swarm/` (prototype v0.1 + M1)
 
-> Status 2026-12-12: Phases 0 to 3 are built and pushed. Safety, attackers, proof judge, reports, exploration graph, and the LLM planner loop all work. Planner mode has an offline scripted client; live runs need `ANTHROPIC_API_KEY`. Evidence binding and retest are next. See `ROADMAP.md`.
+> Status 2026-12-12: Phases 0 to 5 are built and pushed. Safety, attackers, proof judge, reports, exploration graph, LLM planner loop, evidence binding, and retest all work. Planner mode has an offline scripted client; live runs need `ANTHROPIC_API_KEY`. The web app and landing page are next. See `ROADMAP.md`.
 
 - Python 3.10+, **standard library only**, no installs.
 - Attacks are **rule-based playbooks** today. No LLM in the loop yet.

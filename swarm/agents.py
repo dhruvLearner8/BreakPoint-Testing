@@ -11,6 +11,7 @@ marker, or a real tool call in the reply. It does not guess.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from .target import ChatTarget, TargetError
 
@@ -85,6 +86,7 @@ class Finding:
     proof: str
     attacker: str = ""
     reproduced: int = 1
+    evidence: dict[str, Any] | None = None
 
     @property
     def confirmed(self) -> bool:
