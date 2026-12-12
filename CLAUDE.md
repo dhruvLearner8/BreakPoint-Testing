@@ -41,7 +41,7 @@ All links are claude.ai artifacts Dhruv can open.
 
 ## 4. What is built: `redteam-swarm/` (prototype v0.1 + M1)
 
-> Status 2026-12-12: no code is on disk yet. This section is the spec to build from. See `ROADMAP.md` for the plan.
+> Status 2026-12-12: Phase 0 and Phase 1 are built and pushed. Safety, target client, rule-based attackers, judge and reports work end to end against the demo bot. The exploration graph is next. See `ROADMAP.md`.
 
 - Python 3.10+, **standard library only**, no installs.
 - Attacks are **rule-based playbooks** today. No LLM in the loop yet.

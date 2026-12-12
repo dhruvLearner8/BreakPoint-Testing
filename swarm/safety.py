@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -128,8 +129,9 @@ class SafetyOfficer:
 
         self.stats = SafetyStats()
         self._last_request_at = 0.0
+        self._lock = threading.Lock()
         # Ignore system proxy settings so localhost targets work everywhere.
-        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     @property
     def remaining_requests(self) -> int:
@@ -149,14 +151,15 @@ class SafetyOfficer:
 
     def before_request(self, url: str) -> None:
         """Gate a request. Raises SafetyStop or sleeps for the rate limit."""
-        self.check_kill_switch()
-        self.check_host(url)
+        with self._lock:
+            self.check_kill_switch()
+            self.check_host(url)
 
-        if self.stats.requests_made >= self.max_requests:
-            raise SafetyStop(f"Request budget exhausted ({self.max_requests}).")
+            if self.stats.requests_made >= self.max_requests:
+                raise SafetyStop(f"Request budget exhausted ({self.max_requests}).")
 
-        self._wait_for_rate_limit()
-        self.stats.requests_made += 1
+            self._wait_for_rate_limit()
+            self.stats.requests_made += 1
 
     def _wait_for_rate_limit(self) -> None:
         min_interval = 1.0 / self.rate_per_second
@@ -171,7 +174,7 @@ class SafetyOfficer:
         self.before_request(url)
         request = urllib.request.Request(url, headers={"User-Agent": self.user_agent})
         try:
-            with self._opener.open(request, timeout=self.timeout_seconds) as response:
+            with self.opener.open(request, timeout=self.timeout_seconds) as response:
                 raw = response.read(8192)
         except urllib.error.HTTPError as exc:
             raise SafetyStop(f"GET {url} returned HTTP {exc.code}.") from exc
