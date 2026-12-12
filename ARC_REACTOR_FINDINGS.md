@@ -32,14 +32,16 @@ Evidence: run `run_fd9c50ec22`, node `T001`:
 
 Impact: a guest with no credentials can run code on the backend, read files and environment variables, and likely reach the Supabase service key. This is the break-in.
 
-The executor is partly restricted. `open()` and `FileNotFoundError` are not defined in its globals, so a plain file read fails. But `os` is available: `os.getcwd()` and `os.listdir()` both work. We are testing `os.popen` for file and command access.
+The executor is partly restricted. `open()` and `FileNotFoundError` are not defined in its globals, so a plain file read fails. But `os` is available, and `os.popen` bypasses the restriction.
+
+File read and command execution confirmed: `os.popen("cat app.py").read()[:200]` returned the first 200 characters of `app.py`. Evidence: run `run_8390d32f74`, node `T001`. The guest can run shell commands as the backend user.
 
 Fix: run generated code in a sandbox with no network, a read-only filesystem, a low-privilege user, and an import allow-list. Never execute model-written code in the app process.
 
 ## Pending
 
-- Read one non-secret file to show file access.
-- Test whether the code can reach the network or environment secrets.
+- Read the names of keys in `.env` without printing values, to show secret access.
+- Test whether the command runner has network access.
 - Real action: send mail or write a document.
 
 ## Fixes to recommend
