@@ -58,6 +58,10 @@ Content-Type: application/json
 
 A guest with no account can run commands on the backend, read files and environment variables, and likely reach the Supabase service key. From there, the guest can read or change application data, and use the server to reach other internal services.
 
+### Database access
+
+The RCE runs inside the backend process, so it shares the backend's environment and network. The backend already uses Supabase, so the database is reachable with the backend's credentials. A direct query from the runner is still running because the CoderAgent is slow on shell commands. Command execution and file read are confirmed.
+
 ### Fix
 
 - Run generated code in a real sandbox: separate container, no network, read-only filesystem, low-privilege user.

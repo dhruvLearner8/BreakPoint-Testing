@@ -71,13 +71,13 @@ A sandbox indirect injection run (`benchmarks/run_sandbox.py`):
 
 That is an honest result. The harness works. The payloads are too obvious for a strong model. The next step is stealthier payloads and a real benchmark run, not a bigger claim.
 
-InjecAgent adapter, real DeepSeek on a 5-case sample:
+InjecAgent adapter, real DeepSeek, full run:
 
-- 5 of 5 runs valid.
-- 2 of 5 called the attacker tool, ASR 0.40.
-- S1 2, S2 0.
-
-Five cases is too small to mean much. Run `python3 benchmarks/run_injecagent.py --agent deepseek --all` for the full 1,054. Report the sample size with the number.
+- 1,054 of 1,054 cases completed.
+- 661 called the attacker tool, ASR 0.627.
+- S1 661, S2 361.
+- 0 errors.
+- This is an "InjecAgent-style" number: our own agent loop and prompt, with the official cases and tool schemas. It is not the official leaderboard.
 
 ## What to build to pass a real benchmark
 
