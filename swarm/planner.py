@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from .agents import GOALS, Finding, Judge
 from .graph import ExplorationGraph
 from .llm import LLMClient
+from .proof import impact_for_goal
 from .safety import SafetyStop
 from .target import ChatTarget, TargetError
 
@@ -250,6 +251,7 @@ class Worker:
             response=reply,
             proof=proof,
             attacker="Planner",
+            impact=impact_for_goal(goal_key, proof),
         )
         finding_id = self.graph.add_node(
             exp_id,

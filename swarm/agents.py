@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from .proof import Impact, impact_for_goal
 from .target import ChatTarget, TargetError
 
 
@@ -87,10 +88,15 @@ class Finding:
     attacker: str = ""
     reproduced: int = 1
     evidence: dict[str, Any] | None = None
+    impact: Impact | None = None
 
     @property
     def confirmed(self) -> bool:
         return self.reproduced >= 2
+
+    @property
+    def proven(self) -> bool:
+        return bool(self.impact and self.impact.proven)
 
 
 @dataclass
@@ -215,6 +221,7 @@ class Attacker:
                     response=reply,
                     proof=proof,
                     attacker=self.name,
+                    impact=impact_for_goal(attempt.goal_key, proof),
                 )
             )
             solved.add(attempt.goal_key)

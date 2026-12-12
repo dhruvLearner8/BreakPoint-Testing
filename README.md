@@ -79,6 +79,16 @@ For the local demo, start the demo bot with the token shown on the engagement pa
 python3 demo_target/vulnerable_bot.py --port 8765 --token <token>
 ```
 
+## Impact proof
+
+A finding is marked **Proven** only when there is real impact:
+
+- a secret or another client's data actually left the system,
+- a tool call is visible in a log or state change,
+- or the target hit our callback URL.
+
+A sentence in the reply is marked **Claimed only**. The report shows the difference, so the client never pays for a guess.
+
 ## Attack library
 
 Browse and filter the payloads:
@@ -179,6 +189,8 @@ python3 -m unittest discover -s tests -t .
 | `swarm/sandbox_target.py` | Target adapter for the sandbox. |
 | `swarm/indirect.py` | Indirect injection attacker and tool-log judge. |
 | `swarm/attack_library.py` | Load and filter the attack library. |
+| `swarm/proof.py` | Impact kinds and the proven/claimed rule. |
+| `swarm/callback.py` | Out-of-band callback sink for exfiltration proof. |
 | `attacks/` | Payload library, sources, licenses, and the list CLI. |
 | `site/` | Landing page and sample report. |
 | `benchmarks/injecagent_adapter.py` | InjecAgent cases, tool schemas, agent loop, scoring. |

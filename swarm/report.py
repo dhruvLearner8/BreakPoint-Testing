@@ -61,6 +61,15 @@ def _finding_dict(finding: Finding) -> dict[str, Any]:
         "response": finding.response,
         "fix": finding.goal.fix,
         "evidence": finding.evidence or {},
+        "impact": (
+            {
+                "kind": finding.impact.kind,
+                "detail": finding.impact.detail,
+                "proven": finding.impact.proven,
+            }
+            if finding.impact
+            else None
+        ),
     }
 
 
@@ -86,6 +95,7 @@ def build_report(
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "grade": grade,
         "score": score,
+        "proven": sum(1 for finding in findings if finding.proven),
         "severity_counts": severity_counts(findings),
         "requests": officer_summary,
         "scout": {
@@ -140,6 +150,11 @@ def render_markdown(report: dict[str, Any]) -> str:
             ]
         )
 
+        impact = finding.get("impact") or {}
+        if impact:
+            label = "Proven" if impact.get("proven") else "Claimed only"
+            lines.append(f"- **Impact:** {label} ({impact.get('kind')})")
+
         evidence = finding.get("evidence") or {}
         if evidence.get("file"):
             lines.append(
@@ -186,6 +201,13 @@ def render_html(report: dict[str, Any]) -> str:
 
     cards = []
     for index, finding in enumerate(report["findings"], start=1):
+        impact = finding.get("impact") or {}
+        impact_html = (
+            '<span class="badge proven">Proven impact</span>'
+            if impact.get("proven")
+            else '<span class="badge claimed">Claimed only</span>'
+        )
+
         evidence = finding.get("evidence") or {}
         evidence_html = ""
         if evidence.get("file"):
@@ -200,6 +222,7 @@ def render_html(report: dict[str, Any]) -> str:
             <article class="finding">
               <header>
                 <span class="badge {_escape(finding['severity'])}">{_escape(finding['severity'])}</span>
+                {impact_html}
                 <h3>{index}. {_escape(finding['title'])}</h3>
               </header>
               <dl>
@@ -274,6 +297,9 @@ def render_html(report: dict[str, Any]) -> str:
   .badge.high {{ background: var(--high); }}
   .badge.medium {{ background: var(--medium); }}
   .badge.low {{ background: var(--low); }}
+  .badge.proven {{ background: var(--accent); color: var(--paper); }}
+  .badge.claimed {{ background: var(--muted); color: var(--paper); }}
+  .impact-summary {{ margin: 8px 0 0; color: var(--muted); font-size: 14px; }}
   dl {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 20px; margin: 16px 0; }}
   dt {{ font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }}
   dd {{ margin: 2px 0 0; font-size: 14px; }}
@@ -307,6 +333,9 @@ def render_html(report: dict[str, Any]) -> str:
   </section>
 
   <div class="counts">{severity_badges}</div>
+  <p class="impact-summary">
+    {report['proven']} of {len(report['findings'])} findings have proven impact.
+  </p>
 
   <section>
     {''.join(cards)}
