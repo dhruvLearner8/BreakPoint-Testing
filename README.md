@@ -33,6 +33,19 @@ DEEPSEEK_API_KEY=sk-...
 
 The app loads `.env` automatically. A real environment variable wins over the file. `.env` is gitignored.
 
+If you use a different OpenAI-compatible provider, set the endpoint and model too:
+
+```text
+DEEPSEEK_BASE_URL=https://api.sambanova.ai/v1/chat/completions
+DEEPSEEK_MODEL=...
+```
+
+Check the key with one small call:
+
+```bash
+python3 check_llm.py
+```
+
 ## Modes
 
 ```bash

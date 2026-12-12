@@ -14,6 +14,8 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
+from .http import build_opener
+
 DEEPSEEK_URL = "https://api.deepseek.com/chat/completions"
 DEFAULT_MODEL = "deepseek-chat"
 
@@ -59,8 +61,9 @@ class DeepSeekClient(LLMClient):
     def __init__(
         self,
         api_key: str | None = None,
-        model: str = DEFAULT_MODEL,
+        model: str | None = None,
         timeout: float = 60.0,
+        base_url: str | None = None,
     ) -> None:
         load_dotenv()
         self.api_key = api_key or os.environ.get("DEEPSEEK_API_KEY", "")
@@ -69,7 +72,10 @@ class DeepSeekClient(LLMClient):
                 "No DEEPSEEK_API_KEY set. Put it in .env at the repo root, "
                 "export it, or run with --llm scripted."
             )
-        self.model = model
+        self.model = model or os.environ.get("DEEPSEEK_MODEL") or DEFAULT_MODEL
+        self.base_url = (
+            base_url or os.environ.get("DEEPSEEK_BASE_URL") or DEEPSEEK_URL
+        )
         self.timeout = timeout
 
     def complete(self, system: str, prompt: str, max_tokens: int = 1024) -> LLMReply:
@@ -84,7 +90,7 @@ class DeepSeekClient(LLMClient):
             ],
         }
         request = urllib.request.Request(
-            DEEPSEEK_URL,
+            self.base_url,
             data=json.dumps(body).encode("utf-8"),
             headers={
                 "content-type": "application/json",
@@ -94,7 +100,7 @@ class DeepSeekClient(LLMClient):
         )
 
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with build_opener().open(request, timeout=self.timeout) as response:
                 payload = json.loads(response.read())
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")[:300]

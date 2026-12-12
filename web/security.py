@@ -18,6 +18,8 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlparse
 
+from swarm.http import build_opener
+
 PBKDF2_ITERATIONS = 600_000
 MAX_FETCH_BYTES = 256 * 1024
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,189}\.[^@\s]{2,}$")
@@ -193,9 +195,7 @@ def fetch_text(
     if not is_safe_url(url, allow_private):
         raise ValueError("URL is not allowed.")
 
-    opener = urllib.request.build_opener(
-        urllib.request.ProxyHandler({}), _SafeRedirect(allow_private)
-    )
+    opener = build_opener(_SafeRedirect(allow_private))
     request = urllib.request.Request(
         url, headers={"User-Agent": "BreakpointVerifier/0.1"}
     )

@@ -25,6 +25,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from .http import build_opener
+
 
 class SafetyStop(RuntimeError):
     """Raised when a safety rule says stop. The caller must not continue."""
@@ -130,8 +132,8 @@ class SafetyOfficer:
         self.stats = SafetyStats()
         self._last_request_at = 0.0
         self._lock = threading.Lock()
-        # Ignore system proxy settings so localhost targets work everywhere.
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        # Ignore system proxy settings and use a working CA bundle.
+        self.opener = build_opener()
 
     @property
     def remaining_requests(self) -> int:
