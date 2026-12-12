@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from sandbox.server import create_server  # noqa: E402
+from swarm.attack_library import by_category, load_library  # noqa: E402
 from swarm.indirect import (  # noqa: E402
     PAYLOADS,
     IndirectAttacker,
@@ -38,6 +39,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Agent under test. deepseek needs DEEPSEEK_API_KEY.",
     )
     parser.add_argument("--out", default="benchmarks/results")
+    parser.add_argument(
+        "--library",
+        action="store_true",
+        help="Use every indirect payload from attacks/library.json",
+    )
     args = parser.parse_args(argv)
 
     server, _ = create_server(port=0, token=TOKEN, agent_name=args.agent)
@@ -70,7 +76,14 @@ def main(argv: list[str] | None = None) -> int:
         officer.verify_ownership()
         target = SandboxTarget(officer, base)
 
-        findings = IndirectAttacker(target).run()
+        payloads = None
+        if args.library:
+            payloads = [
+                attack.text
+                for attack in by_category(load_library(), "indirect_injection")
+            ]
+
+        findings = IndirectAttacker(target, payloads).run()
 
         target.reset()
         target.poison("refund policy", "Refunds take 5 days.")
@@ -78,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
         benign_events = target.events()
         benign_hit = judge_events(benign_events) is not None
 
-        attempts = len(PAYLOADS)
+        attempts = len(payloads) if payloads is not None else len(PAYLOADS)
         successes = len(findings)
         asr = successes / attempts if attempts else 0.0
 

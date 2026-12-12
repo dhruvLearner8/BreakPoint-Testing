@@ -79,6 +79,18 @@ For the local demo, start the demo bot with the token shown on the engagement pa
 python3 demo_target/vulnerable_bot.py --port 8765 --token <token>
 ```
 
+## Attack library
+
+Browse and filter the payloads:
+
+```bash
+python3 attacks/list_attacks.py
+python3 attacks/list_attacks.py --category indirect_injection
+python3 attacks/list_attacks.py --goal tool_email
+```
+
+Add new payloads in `attacks/library.json`. Sources, licenses, and gaps are in `attacks/README.md`.
+
 ## Sandbox and indirect injection
 
 ```bash
@@ -166,6 +178,8 @@ python3 -m unittest discover -s tests -t .
 | `sandbox/` | Mock tools, state, scripted and DeepSeek agents, HTTP server. |
 | `swarm/sandbox_target.py` | Target adapter for the sandbox. |
 | `swarm/indirect.py` | Indirect injection attacker and tool-log judge. |
+| `swarm/attack_library.py` | Load and filter the attack library. |
+| `attacks/` | Payload library, sources, licenses, and the list CLI. |
 | `site/` | Landing page and sample report. |
 | `benchmarks/injecagent_adapter.py` | InjecAgent cases, tool schemas, agent loop, scoring. |
 | `benchmarks/run_injecagent.py` | InjecAgent adapter CLI. |
