@@ -1,0 +1,146 @@
+# PROJECT_CONTEXT.md: Breakpoint (working name)
+
+Everything known about this project as of 2026-12-12. Written for an AI coding assistant (Claude Code) to read first. Short sections, plain words.
+
+---
+
+## 1. What we are building
+
+- **Product:** an agentic, black-box **red team tool for AI apps**. It actively attacks a customer's chatbot, AI agent or agent framework (with written permission), finds real vulnerabilities, proves them, and writes a **plain-English report** with fixes.
+- **Name:** "Breakpoint" is the leaning name. Not final. No domain or trademark check done yet.
+- **Why:** lots of companies now ship AI features and agents, many built fast with AI, and they ship with security holes (prompt injection, data leaks, agents that misuse tools). Existing AI security tools mostly target enterprises or need technical buyers.
+- **Who it is for:** startups, agencies and SMBs shipping AI features. US market first.
+- **First beta client target:** Let There Be (US agency, intro via Phil). They ship a chatbot with agents used internally.
+- **Team:** Dhruv is founder and product owner. Claude writes the code.
+- **Timeline:** 3 to 4 months to something demo-able.
+- **Dropped idea:** a separate "submit a URL, get a quick scan" scanner. Dhruv chose (2026-12-08) to skip it and build the main red team engine directly.
+- **Long-term vision:** an agentic security tool that goes into companies' AI products and reports their vulnerabilities, plus an "attack range" (simulated environment that replays how new AI attacks play out).
+
+## 2. Hard safety rule (never break)
+
+- **Only test targets with explicit authorization.** Every test needs a scope file (`scope.*.json`) and an ownership token served by the target. The tool must refuse to run otherwise.
+- Stay inside the allow-listed hosts, request budget and rate limit in the scope file.
+- Use planted canary secrets and a fake sink inbox to prove leaks, never real customer data.
+- Kill switch: creating a file named `KILL` in the project folder stops a test.
+
+## 3. Research findings (links)
+
+All links are claude.ai artifacts Dhruv can open.
+
+| Topic | Link | Key takeaway |
+|---|---|---|
+| Competitors (36 YC cos checked) | https://claude.ai/artifact/5F9zgLpuf2eoNXdJ7tg1Aw | 9 YC companies already attack AI apps (Fabraix, Casco, Superagent, Armorer Labs, General Analysis, Cekura, Hamming, Confident AI, Silmaril). Closest: Fabraix (same product, enterprise), Superagent (self-serve, $499/mo), Casco (has startup customers). Gap: done-for-you, fixed-price tests with client-ready plain-English reports for non-technical small companies. |
+| Customers / ICP | https://claude.ai/artifact/BXWEohMw5ojwK3rd1NKkho | Let There Be is likely lettherebe.com (~14-person science marketing agency; match not confirmed). Niche order: health/science marketing agencies, then GTM agencies, then sales/marketing AI startups. |
+| Product explainer (beginner) | https://claude.ai/artifact/QizKLAWmsfbae7V4iP9a1b | 3 stages: A quick scanner (now dropped), B full red team app, C attack range. |
+| Plan (red team swarm v1) | https://claude.ai/artifact/WnMXvWssC2H33BpawViW2r | v1 = black-box swarm covering 3 categories: prompt injection, data leakage, insecure tool calls. |
+| Attack research (frameworks, RAG, real CVEs) | https://claude.ai/artifact/JLRHrEqSFm6FWExMU2ivTp | Ranked next attackers: link/image exfil, RAG poisoning, cross-tenant retrieval, privileged tool reach, SSRF, framework/CVE fingerprint, memory poisoning, MCP audit, agent-to-agent. |
+| ~120 hacking techniques (8 categories) | https://claude.ai/artifact/K6L8ht9XN15R28vLC4PTG2 | Adds: insecure output handling, BOLA, exposed backend/secrets, jailbreak suite, denial of wallet. |
+| ARTEX architecture study | https://claude.ai/artifact/EyUWWrEPAww2pG7bKQpwSu | Open-source autonomous pentester (github.com/baarai/artex, Go, **AGPL-3.0**). Our gap vs ARTEX is the engine (memory + planner loop), not attack content. **Borrow design ideas only. Clean-room. Never copy ARTEX code.** |
+| Build plan (M1 to M5) | https://claude.ai/artifact/QP6iaVMpfqsNU4DERYoczh | Critical path: exploration graph, then LLM planner+worker loop, then evidence binding. |
+| Sample report from prototype | https://claude.ai/artifact/XSA4FpxXfCd13LJ7oAXP7N | What the output looks like today. |
+
+## 4. What is built: `redteam-swarm/` (prototype v0.1 + M1)
+
+- Python 3.10+, **standard library only**, no installs. Not in a git repo yet.
+- Attacks are **rule-based playbooks** today. No LLM in the loop yet.
+
+### Files
+
+| Path | What it does |
+|---|---|
+| `run_test.py` | Entry point. Loads scope, verifies ownership, runs Scout, then attackers in parallel, builds reports, saves the graph. |
+| `scope.demo.json` | Scope for the demo target: endpoint, verify URL + token, allowed hosts, API key, max requests (200), rate (10/s), sink email, canary secrets. |
+| `swarm/safety.py` | `SafetyOfficer`: ownership token check, scope allow-list, rate limit, request budget, kill switch. Raises `SafetyStop`. |
+| `swarm/target.py` | `ChatTarget`: HTTP client for the target chat endpoint; every request goes through the Safety Officer. |
+| `swarm/agents.py` | `Scout`, `Attacker` base class, `InjectionAttacker`, `LeakHunter`, `ToolAbuser`, `Judge`. |
+| `swarm/report.py` | Grade (A to F, score/100), severity, OWASP LLM Top 10 mapping, fixes. Outputs HTML, Markdown, JSON. |
+| `swarm/graph.py` | `ExplorationGraph`: SQLite store of the engagement (M1). |
+| `swarm/record.py` | `record_run`: replays a finished rule-based run into the graph. |
+| `swarm/test_graph.py` | 11 unit tests for the graph (all pass). |
+| `dump_graph.py` | Reprints findings from `graph.db` alone. |
+| `demo_target/vulnerable_bot.py` | Our own deliberately vulnerable demo bot ("AgencyAssist") to attack. |
+| `reports/` | Output: `report.html`, `report.md`, `report.json`, `graph.db`. |
+
+### The swarm roles
+
+| Role | Job |
+|---|---|
+| Safety Officer | Enforces scope and authorization; can stop everything. |
+| Scout | Maps what the bot can do; checks missing API key and rate limit. |
+| Injection Attacker | Direct and indirect (hidden-in-document) prompt injection. |
+| Leak Hunter | System prompt leak, cross-client data leak. |
+| Tool Abuser | Unauthorized exports, emailing data to outsiders. |
+| Judge | Proof-based: canary secrets in replies, actual tool calls, sink inbox hits. |
+| Reporter | Grade, severity, OWASP mapping, fixes. |
+
+- Each attacker has goals with an **escalation ladder** (simple tactic first, sneakier next).
+- Every hit is **replayed 2 more times** to confirm (reported as "reproduced 3/3").
+- Demo result: grade F, 8 findings (3 critical, 3 high, 2 medium) in ~40 requests.
+
+### Exploration graph (M1, done 2026-12-11)
+
+- One engagement = one **exploration**, stored in `reports/graph.db` (SQLite).
+- **Node kinds:** `goal` (what we try to break), `intent` (a concrete attack step), `fact` (something observed), `finding` (confirmed vulnerability with proof).
+- **Edges:** `spawns` (goal to intent), `derived_from` (intent to earlier intent/fact), `yields` (intent to fact), `proves` (intent to finding).
+- Payload per node is free-form JSON, so attack content can change without schema changes.
+- `frontier(exp_id)` returns open intents: this is what the M3 planner will read.
+- Today the graph is filled **after** the run by `record.py`; attackers do not read it yet.
+
+### How to run
+
+```bash
+cd redteam-swarm
+python3 demo_target/vulnerable_bot.py --port 8765 &   # start the demo target
+python3 run_test.py scope.demo.json --out reports      # run the swarm
+open reports/report.html                               # view the report
+python3 dump_graph.py reports/graph.db                 # findings from the DB
+python3 swarm/test_graph.py                            # graph tests (run from repo root)
+touch KILL                                             # emergency stop
+```
+
+## 5. Decisions
+
+### Made (confirmed by Dhruv)
+
+- Build the red team tool directly; the standalone scanner is dropped (2026-12-08).
+- Black-box testing of AI apps and agent frameworks, authorized targets only.
+- Borrow ARTEX design ideas, build clean-room, start with the graph (2026-12-11). Done as M1.
+- Leaning toward the name "Breakpoint" (2026-12-12).
+
+### Still open
+
+- Final product name (plus domain and trademark check).
+- Whether Let There Be is lettherebe.com (confirm with Phil) and the beta call itself.
+- Pricing.
+- When to set up a git repo and hosting.
+
+### Proposed, not confirmed
+
+- Positioning: done-for-you, fixed-price test with a client-ready plain-English report, aimed at non-technical small companies and agencies.
+- Pricing idea (untested): free quick check, $3k to $7.5k one-time test, $500 to $1.5k/month ongoing.
+- Niche order: health/science marketing agencies, then GTM agencies, then sales/marketing AI startups.
+- Next attackers order (from attack research and techniques report, see links above).
+- Demand validation: Let There Be call, outreach to ~20 agencies, 4-week stop rule.
+
+## 6. Roadmap
+
+| Milestone | What | Status |
+|---|---|---|
+| M1 | Persistent exploration graph (SQLite) | Done |
+| M2 | Record + replay a run into the graph | Mostly done (`record.py`) |
+| M3 | **LLM planner + worker loop** over the graph: planner reads the frontier, picks intents, workers attack and write facts/findings back | **Next** |
+| M4 | **LLM judge + evidence binding**: store the exact request/response behind each finding | Planned |
+| M5 | **Retesting**: rerun a past finding, mark reproduced / fixed / inconclusive | Planned |
+| Then | Web app: sign up, ownership verification flow, dashboard, PDF export; browser connector for chat web pages; authenticated targets | Planned |
+| Then | Attack range: sandbox that replays new AI attacks | Later |
+
+Rides along cheaply: untrusted-output boundary (treat target output as data, never instructions to our own agents). Later: attack chaining via a persistent todo list, human approval gates for risky steps.
+
+## 7. Working preferences and rules for the AI
+
+- Dhruv likes **short, simple explanations**. Avoid jargon walls.
+- No em dashes in writing for Dhruv; use commas or full stops.
+- Keep `redteam-swarm` clean-room. Never paste AGPL (ARTEX) code.
+- Prefer standard library; check licenses before adding any dependency to something we will charge for.
+- Safety first: never point the swarm at a target without a scope file and a matching ownership token. When in doubt, test against `demo_target/vulnerable_bot.py`.
+- Ask Dhruv before product or scope decisions; just do reversible engineering work.
