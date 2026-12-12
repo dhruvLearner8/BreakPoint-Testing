@@ -33,6 +33,23 @@ export DEEPSEEK_API_KEY=...
 python3 run_test.py scope.demo.json --out reports --planner --llm deepseek
 ```
 
+## Web app
+
+```bash
+python3 -m web.app --allow-private
+# open http://127.0.0.1:8080
+```
+
+Sign up, add a chat endpoint, prove ownership with a token file or a meta tag, run a scan, and open the report.
+
+Security: PBKDF2 passwords, server-side sessions, CSRF tokens, login throttling, rate limits, SSRF guard, CSP and other security headers, and per-user engagement access.
+
+For the local demo, start the demo bot with the token shown on the engagement page:
+
+```bash
+python3 demo_target/vulnerable_bot.py --port 8765 --token <token>
+```
+
 ## Retest a fix
 
 ```bash
@@ -77,7 +94,13 @@ python3 -m unittest discover -s tests -t .
 | `swarm/evidence.py` | Evidence files with request and response hashes. |
 | `swarm/retest.py` | Retest logic and report. |
 | `demo_target/vulnerable_bot.py` | Deliberately vulnerable demo bot. `--safe` for the fixed build. |
+| `web/app.py` | Web app server: signup, login, verification, scan runs, report. |
+| `web/db.py` | SQLite users, sessions, and engagements. |
+| `web/security.py` | Passwords, CSRF, rate limits, SSRF guard, verification. |
+| `web/views.py` | HTML pages. |
+| `web/smoke_test.py` | End-to-end web app test. |
 | `site/` | Landing page and sample report. |
+| `benchmarks/` | Demo case suite and InjecAgent data. |
 
 ## Safety
 

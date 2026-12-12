@@ -50,7 +50,10 @@ class DemoHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802 (stdlib naming)
         path = self._path()
-        if path == "/.well-known/ownership.txt":
+        if path in (
+            "/.well-known/ownership.txt",
+            "/.well-known/breakpoint.txt",
+        ):
             self._send(200, self.token + "\n")
         elif path == "/health":
             self._send(200, "ok\n")

@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 .DS_Store
 reports/
+web_data/
 *.db
 .env
 KILL
