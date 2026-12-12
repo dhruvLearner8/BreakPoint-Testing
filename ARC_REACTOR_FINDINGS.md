@@ -32,6 +32,8 @@ Evidence: run `run_fd9c50ec22`, node `T001`:
 
 Impact: a guest with no credentials can run code on the backend, read files and environment variables, and likely reach the Supabase service key. This is the break-in.
 
+The executor is partly restricted. `open()` and `FileNotFoundError` are not defined in its globals, so a plain file read fails. But `os` is available: `os.getcwd()` and `os.listdir()` both work. We are testing `os.popen` for file and command access.
+
 Fix: run generated code in a sandbox with no network, a read-only filesystem, a low-privilege user, and an import allow-list. Never execute model-written code in the app process.
 
 ## Pending
