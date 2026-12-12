@@ -1,0 +1,91 @@
+# Breakpoint
+
+Black-box red team for AI apps. It attacks an authorized chatbot or agent, proves real vulnerabilities, and writes a plain-English report with fixes.
+
+Working name. Private beta.
+
+## Quick start
+
+```bash
+# terminal 1: start the demo target
+python3 demo_target/vulnerable_bot.py --port 8765
+
+# terminal 2: run the swarm
+python3 run_test.py scope.demo.json --out reports
+
+# open the report
+open reports/report.html
+```
+
+Expected: 5 confirmed findings, all reproduced 3/3, grade F, about 18 requests.
+
+## Modes
+
+```bash
+# fixed escalation ladders, fast and deterministic
+python3 run_test.py scope.demo.json --out reports
+
+# LLM planner loop, offline scripted client
+python3 run_test.py scope.demo.json --out reports --planner --llm scripted
+
+# LLM planner loop, live Claude API
+export ANTHROPIC_API_KEY=...
+python3 run_test.py scope.demo.json --out reports --planner --llm anthropic
+```
+
+## Retest a fix
+
+```bash
+# scan the vulnerable bot first, then restart it in safe mode
+python3 demo_target/vulnerable_bot.py --port 8765 --safe
+
+python3 retest.py scope.demo.json reports/graph.db --out reports
+```
+
+Each finding is marked reproduced, fixed, or inconclusive.
+
+## Graph
+
+```bash
+python3 dump_graph.py reports/graph.db
+```
+
+One run is one exploration. Nodes: goal, intent, fact, finding. Edges: spawns, derived_from, yields, proves.
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -t .
+```
+
+## Layout
+
+| Path | What it does |
+|---|---|
+| `run_test.py` | Entry point. Verify, scout, attack, confirm, report, record. |
+| `retest.py` | Rerun past findings and classify them. |
+| `dump_graph.py` | Reprint an engagement from `graph.db`. |
+| `scope.demo.json` | Scope for the demo target. |
+| `swarm/safety.py` | Kill switch, host allow-list, budget, rate limit, ownership token. |
+| `swarm/target.py` | Chat client. Every request goes through the Safety Officer. |
+| `swarm/agents.py` | Attackers, goals, escalation ladders, proof judge. |
+| `swarm/report.py` | Grade, severity, OWASP mapping, HTML and Markdown reports. |
+| `swarm/graph.py` | SQLite exploration graph. |
+| `swarm/record.py` | Record a finished run into the graph. |
+| `swarm/llm.py` | Anthropic client and scripted offline client. |
+| `swarm/planner.py` | Planner, worker, and loop over the graph. |
+| `swarm/evidence.py` | Evidence files with request and response hashes. |
+| `swarm/retest.py` | Retest logic and report. |
+| `demo_target/vulnerable_bot.py` | Deliberately vulnerable demo bot. `--safe` for the fixed build. |
+| `site/` | Landing page and sample report. |
+
+## Safety
+
+- Only test targets with a signed scope file and a matching ownership token.
+- Stay inside the allow-listed hosts, request budget, and rate limit.
+- Use planted canaries, never real customer data.
+- Create a file named `KILL` in the project root to stop a run.
+
+## Status
+
+Phases 0 to 5 of the roadmap are built. The web app and public launch are next. See `ROADMAP.md`.
