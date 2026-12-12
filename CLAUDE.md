@@ -108,6 +108,7 @@ touch KILL                                             # emergency stop
 - Black-box testing of AI apps and agent frameworks, authorized targets only.
 - Borrow ARTEX design ideas, build clean-room, start with the graph (2026-12-11). Done as M1.
 - Leaning toward the name "Breakpoint" (2026-12-12).
+- **Use DeepSeek models for all LLM agents, never Anthropic models (2026-12-12).** Env var: `DEEPSEEK_API_KEY`. Default model: `deepseek-chat`.
 
 ### Still open
 
@@ -144,5 +145,6 @@ Rides along cheaply: untrusted-output boundary (treat target output as data, nev
 - No em dashes in writing for Dhruv; use commas or full stops.
 - Keep `redteam-swarm` clean-room. Never paste AGPL (ARTEX) code.
 - Prefer standard library; check licenses before adding any dependency to something we will charge for.
+- **LLM provider is DeepSeek. Never use Anthropic models in this project.**
 - Safety first: never point the swarm at a target without a scope file and a matching ownership token. When in doubt, test against `demo_target/vulnerable_bot.py`.
 - Ask Dhruv before product or scope decisions; just do reversible engineering work.

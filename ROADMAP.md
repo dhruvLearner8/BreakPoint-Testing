@@ -42,7 +42,7 @@ Six things the product must do better than a checklist scanner:
 | Layer | Choice | Why |
 |---|---|---|
 | Engine | Python 3.10+, standard library | Zero installs, easy to run, easy to audit |
-| LLM calls | Claude API over HTTPS with `urllib` | No SDK dependency, full control of prompts and cost |
+| LLM calls | DeepSeek API (OpenAI-compatible) over HTTPS with `urllib` | No SDK dependency, full control of prompts and cost. No Anthropic models. |
 | Memory | SQLite (exploration graph) | Already designed, fits one VPS |
 | Web app | FastAPI + Jinja2 (MIT) | Fast to build, small, well known |
 | Hosting | One VPS + Docker | Cheap, simple, enough for early customers |
@@ -87,7 +87,7 @@ Estimates assume Claude writes the code and Dhruv reviews and tests.
 
 ### Phase 3: LLM planner and workers (8 days)
 
-- `swarm/llm.py`: Claude API client, retries, token accounting, JSON validation.
+- `swarm/llm.py`: DeepSeek API client, retries, token accounting, JSON validation.
 - Planner reads the frontier and facts, proposes intents, checks scope and coverage.
 - Worker claims one intent, attacks, writes facts and findings back.
 - Event loop: graph change wakes planner. Stop on budget, time, or no new coverage.
@@ -140,6 +140,19 @@ Estimates assume Claude writes the code and Dhruv reviews and tests.
 **Done when:** the app is public, payments work, and the first paid scan is delivered.
 
 ---
+
+## 5b. Benchmark track (before public launch)
+
+The tool is not benchmark-grade yet. Do this before calling it a penetration test.
+
+1. Build an adapter layer that wraps a benchmark agent as an HTTP chat endpoint.
+2. Add an indirect injection attacker: payload inside a document or tool response.
+3. Add tool-call evidence: canary in tool arguments and a sink inbox.
+4. Run InjecAgent base (510 cases). Report attack success rate and false positives.
+5. Run one AgentDojo suite (workspace). Report the same.
+6. Publish the result, even if it is low.
+
+Details and the benchmark shortlist are in `BENCHMARKS.md`.
 
 ## 6. Sell track (runs in parallel)
 

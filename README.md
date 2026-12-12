@@ -28,9 +28,9 @@ python3 run_test.py scope.demo.json --out reports
 # LLM planner loop, offline scripted client
 python3 run_test.py scope.demo.json --out reports --planner --llm scripted
 
-# LLM planner loop, live Claude API
-export ANTHROPIC_API_KEY=...
-python3 run_test.py scope.demo.json --out reports --planner --llm anthropic
+# LLM planner loop, live DeepSeek API
+export DEEPSEEK_API_KEY=...
+python3 run_test.py scope.demo.json --out reports --planner --llm deepseek
 ```
 
 ## Retest a fix

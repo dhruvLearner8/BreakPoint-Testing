@@ -30,7 +30,7 @@ from swarm.agents import (
 )
 from swarm.evidence import bind
 from swarm.graph import ExplorationGraph
-from swarm.llm import AnthropicClient, LLMClient, LLMError, ScriptedClient
+from swarm.llm import DeepSeekClient, LLMClient, LLMError, ScriptedClient
 from swarm.planner import Planner, Worker, run_planner_loop, seed_goals
 from swarm.record import record_run
 from swarm.report import build_report, write_reports
@@ -184,9 +184,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--llm",
-        choices=["anthropic", "scripted"],
+        choices=["deepseek", "scripted"],
         default=None,
-        help="LLM provider (default: anthropic when a key is set, else scripted)",
+        help="LLM provider (default: deepseek when a key is set, else scripted)",
     )
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--intents", type=int, default=3)
@@ -228,11 +228,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.planner:
         llm_name = args.llm or (
-            "anthropic" if os.environ.get("ANTHROPIC_API_KEY") else "scripted"
+            "deepseek" if os.environ.get("DEEPSEEK_API_KEY") else "scripted"
         )
         try:
-            if llm_name == "anthropic":
-                llm: LLMClient = AnthropicClient()
+            if llm_name == "deepseek":
+                llm: LLMClient = DeepSeekClient()
             else:
                 llm = ScriptedClient(SCRIPTED_REPLIES)
             findings, graph_path, exp_id = run_planner_mode(
