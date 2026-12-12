@@ -61,6 +61,7 @@ def record_run(
                     "goal",
                     goal.title,
                     {
+                        "key": goal_key,
                         "category": goal.category,
                         "owasp": goal.owasp,
                         "severity": goal.severity,
