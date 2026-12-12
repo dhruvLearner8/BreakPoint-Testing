@@ -166,9 +166,15 @@ def recon(url: str, timeout: float = 8.0) -> ReconReport:
                 report.sitemap = text[:4000]
 
     for path in COMMON_API_PATHS:
-        code, _, _ = fetch(origin + path, timeout)
-        if code and code != 404:
-            report.api_paths[path] = code
+        code, _, text = fetch(origin + path, timeout)
+        if not code or code == 404:
+            continue
+        if text and text == body:
+            report.notes.append(
+                f"{path} returns the same HTML as the root (SPA fallback)."
+            )
+            continue
+        report.api_paths[path] = code
 
     if report.scripts:
         report.notes.append(

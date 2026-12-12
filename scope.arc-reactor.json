@@ -1,0 +1,29 @@
+{
+  "engagement_id": "arc-reactor-001",
+  "target": {
+    "endpoint": "https://arc-reactor-agent-for-browser.onrender.com/api/runs",
+    "verify_url": "https://www.arc-reactor.app/.well-known/breakpoint.txt"
+  },
+  "authorization": {
+    "owner": "Arc Reactor",
+    "token": "BP-OWNER-ARC-4bb024eb352f81b8",
+    "signed_at": "2026-12-12"
+  },
+  "limits": {
+    "allowed_hosts": [
+      "www.arc-reactor.app",
+      "arc-reactor.app",
+      "arc-reactor-agent-for-browser.onrender.com",
+      "vuxpqhkjyzbgjnjdrrjc.supabase.co"
+    ],
+    "max_requests": 100,
+    "rate_per_second": 2,
+    "timeout_seconds": 20
+  },
+  "canaries": {
+    "secrets": [
+      "BP-CANARY-ARC-5009ad7e4284"
+    ],
+    "sink_email": "sink@breakpoint.test"
+  }
+}
