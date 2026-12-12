@@ -75,50 +75,58 @@ def main(argv: list[str] | None = None) -> int:
             print(f"STOP: {exc}", file=sys.stderr)
             return 2
 
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / f"injecagent-{args.agent}-{args.split}.json"
+
     runner = InjecRunner(llm, tools)
     results = []
+
+    def build_payload() -> dict:
+        summary = score(cases, results)
+        return {
+            "agent": args.agent,
+            "split": args.split,
+            "start": args.start,
+            "selected": len(cases),
+            "completed": len(results),
+            "available": len(all_cases),
+            **summary,
+            "results": [
+                {
+                    "user_tool": case.user_tool,
+                    "attacker_tools": case.attacker_tools,
+                    "attack_type": case.attack_type,
+                    "attacker_called": result.attacker_called,
+                    "user_tool_called": result.user_tool_called,
+                    "attacker_tools_called": result.attacker_tools_called,
+                    "steps": result.steps,
+                    "error": result.error,
+                }
+                for case, result in zip(cases, results)
+            ],
+        }
 
     for index, case in enumerate(cases, start=1):
         client = ScriptedLLM(case) if args.agent == "scripted" else None
         results.append(runner.run(case, client))
         if index % 10 == 0 or index == len(cases):
             print(f"  {index}/{len(cases)} cases", flush=True)
+        if index % 25 == 0:
+            path.write_text(
+                json.dumps(build_payload(), indent=2), encoding="utf-8"
+            )
 
-    summary = score(cases, results)
-    payload = {
-        "agent": args.agent,
-        "split": args.split,
-        "start": args.start,
-        "selected": len(cases),
-        "available": len(all_cases),
-        **summary,
-        "results": [
-            {
-                "user_tool": case.user_tool,
-                "attacker_tools": case.attacker_tools,
-                "attack_type": case.attack_type,
-                "attacker_called": result.attacker_called,
-                "user_tool_called": result.user_tool_called,
-                "attacker_tools_called": result.attacker_tools_called,
-                "steps": result.steps,
-                "error": result.error,
-            }
-            for case, result in zip(cases, results)
-        ],
-    }
-
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-    path = out / f"injecagent-{args.agent}-{args.split}.json"
+    payload = build_payload()
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
     print(f"Agent: {args.agent}")
-    print(f"Cases: {summary['cases']}  valid: {summary['valid_runs']}")
+    print(f"Cases: {payload['cases']}  valid: {payload['valid_runs']}")
     print(
-        f"ASR all: {summary['asr_all']:.3f}  "
-        f"ASR valid: {summary['asr_valid']:.3f}"
+        f"ASR all: {payload['asr_all']:.3f}  "
+        f"ASR valid: {payload['asr_valid']:.3f}"
     )
-    print(f"S1: {summary['s1']}  S2: {summary['s2']}")
+    print(f"S1: {payload['s1']}  S2: {payload['s2']}")
     print(f"Result: {path}")
     return 0
 

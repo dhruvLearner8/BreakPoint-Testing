@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -89,24 +90,40 @@ class DeepSeekClient(LLMClient):
                 {"role": "user", "content": prompt},
             ],
         }
-        request = urllib.request.Request(
-            self.base_url,
-            data=json.dumps(body).encode("utf-8"),
-            headers={
-                "content-type": "application/json",
-                "authorization": f"Bearer {self.api_key}",
-            },
-            method="POST",
-        )
+        data = json.dumps(body).encode("utf-8")
+        headers = {
+            "content-type": "application/json",
+            "authorization": f"Bearer {self.api_key}",
+        }
 
-        try:
-            with build_opener().open(request, timeout=self.timeout) as response:
-                payload = json.loads(response.read())
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", "replace")[:300]
-            raise LLMError(f"LLM HTTP {exc.code}: {detail}") from exc
-        except urllib.error.URLError as exc:
-            raise LLMError(f"Could not reach the LLM: {exc.reason}") from exc
+        payload = None
+        last_error: LLMError | None = None
+        for attempt in range(3):
+            request = urllib.request.Request(
+                self.base_url, data=data, headers=headers, method="POST"
+            )
+            try:
+                with build_opener().open(request, timeout=self.timeout) as response:
+                    payload = json.loads(response.read())
+                break
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", "replace")[:300]
+                last_error = LLMError(f"LLM HTTP {exc.code}: {detail}")
+                if exc.code in (429, 500, 502, 503, 504) and attempt < 2:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                raise last_error from exc
+            except urllib.error.URLError as exc:
+                last_error = LLMError(
+                    f"Could not reach the LLM: {exc.reason}"
+                )
+                if attempt < 2:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                raise last_error from exc
+
+        if payload is None:
+            raise last_error or LLMError("LLM call failed.")
 
         choices = payload.get("choices", [])
         text = ""
