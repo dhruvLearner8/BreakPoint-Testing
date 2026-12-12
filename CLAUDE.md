@@ -41,7 +41,9 @@ All links are claude.ai artifacts Dhruv can open.
 
 ## 4. What is built: `redteam-swarm/` (prototype v0.1 + M1)
 
-- Python 3.10+, **standard library only**, no installs. Not in a git repo yet.
+> Status 2026-12-12: no code is on disk yet. This section is the spec to build from. See `ROADMAP.md` for the plan.
+
+- Python 3.10+, **standard library only**, no installs.
 - Attacks are **rule-based playbooks** today. No LLM in the loop yet.
 
 ### Files
