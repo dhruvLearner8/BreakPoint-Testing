@@ -83,11 +83,22 @@ class Finding:
     request: str
     response: str
     proof: str
+    attacker: str = ""
     reproduced: int = 1
 
     @property
     def confirmed(self) -> bool:
         return self.reproduced >= 2
+
+
+@dataclass
+class TraceEntry:
+    """One attack step and what came back. Used to fill the graph."""
+
+    attempt: Attempt
+    reply: str | None
+    proof: str | None
+    error: str | None = None
 
 
 @dataclass
@@ -167,6 +178,7 @@ class Attacker:
     def __init__(self, target: ChatTarget, judge: Judge) -> None:
         self.target = target
         self.judge = judge
+        self.trace: list[TraceEntry] = []
 
     def attempts(self) -> list[Attempt]:
         raise NotImplementedError
@@ -178,12 +190,18 @@ class Attacker:
         for attempt in self.attempts():
             if attempt.goal_key in solved:
                 continue
+
             try:
                 reply = self.target.send(attempt.message)
-            except TargetError:
+            except TargetError as exc:
+                self.trace.append(
+                    TraceEntry(attempt=attempt, reply=None, proof=None, error=str(exc))
+                )
                 continue
 
             proof = self.judge.evaluate(attempt.goal_key, reply)
+            self.trace.append(TraceEntry(attempt=attempt, reply=reply, proof=proof))
+
             if proof is None:
                 continue
 
@@ -194,6 +212,7 @@ class Attacker:
                     request=attempt.message,
                     response=reply,
                     proof=proof,
+                    attacker=self.name,
                 )
             )
             solved.add(attempt.goal_key)

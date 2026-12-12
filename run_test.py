@@ -21,6 +21,8 @@ from swarm.agents import (
     Scout,
     ToolAbuser,
 )
+from swarm.graph import ExplorationGraph
+from swarm.record import record_run
 from swarm.report import build_report, write_reports
 from swarm.safety import SafetyOfficer, SafetyStop, load_scope
 from swarm.target import ChatTarget, TargetError
@@ -93,16 +95,22 @@ def main(argv: list[str] | None = None) -> int:
         print("STOP: target did not answer the scout.", file=sys.stderr)
         return 2
 
-    with ThreadPoolExecutor(max_workers=len(ATTACKER_CLASSES)) as pool:
-        results = list(
-            pool.map(lambda cls: cls(target, judge).run(), ATTACKER_CLASSES)
-        )
+    attackers = [cls(target, judge) for cls in ATTACKER_CLASSES]
+    with ThreadPoolExecutor(max_workers=len(attackers)) as pool:
+        results = list(pool.map(lambda attacker: attacker.run(), attackers))
 
     findings = dedupe([finding for batch in results for finding in batch])
     confirmed = confirm(findings, target, judge)
 
     report = build_report(scope, confirmed, officer.summary(), scout)
     paths = write_reports(report, args.out)
+
+    traces = [(attacker.name, attacker.trace) for attacker in attackers]
+    graph_path = Path(args.out) / "graph.db"
+    with ExplorationGraph(graph_path) as graph:
+        exp_id = record_run(
+            graph, scope, traces, confirmed, scout, officer.summary()
+        )
 
     print(f"Scout: reachable, first reply {scout.identity[:60]!r}")
     print(f"Findings confirmed: {len(confirmed)}")
@@ -114,6 +122,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Grade: {report['grade']} ({report['score']}/100)")
     print(f"Requests: {officer.stats.requests_made}/{officer.max_requests}")
     print(f"Report: {paths['html']}")
+    print(f"Graph: {graph_path} (exploration {exp_id})")
     return 0
 
 
