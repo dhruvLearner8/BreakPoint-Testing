@@ -79,6 +79,17 @@ For the local demo, start the demo bot with the token shown on the engagement pa
 python3 demo_target/vulnerable_bot.py --port 8765 --token <token>
 ```
 
+## Recon
+
+Crawl a target without a login:
+
+```bash
+python3 -m swarm.recon https://example.com
+python3 -m swarm.recon https://example.com --json
+```
+
+Finds pages, links, forms, scripts, meta tags, robots, sitemap, and common API docs. This is the first step before auth attacks.
+
 ## Impact proof
 
 A finding is marked **Proven** only when there is real impact:
@@ -191,6 +202,7 @@ python3 -m unittest discover -s tests -t .
 | `swarm/attack_library.py` | Load and filter the attack library. |
 | `swarm/proof.py` | Impact kinds and the proven/claimed rule. |
 | `swarm/callback.py` | Out-of-band callback sink for exfiltration proof. |
+| `swarm/recon.py` | Unauthenticated crawl: pages, forms, scripts, API docs. |
 | `attacks/` | Payload library, sources, licenses, and the list CLI. |
 | `site/` | Landing page and sample report. |
 | `benchmarks/injecagent_adapter.py` | InjecAgent cases, tool schemas, agent loop, scoring. |
