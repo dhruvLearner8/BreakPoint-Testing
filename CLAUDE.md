@@ -108,7 +108,7 @@ touch KILL                                             # emergency stop
 - Black-box testing of AI apps and agent frameworks, authorized targets only.
 - Borrow ARTEX design ideas, build clean-room, start with the graph (2026-12-11). Done as M1.
 - Leaning toward the name "Breakpoint" (2026-12-12).
-- **Use DeepSeek models for all LLM agents, never Anthropic models (2026-12-12).** Env var: `DEEPSEEK_API_KEY`. Default model: `deepseek-chat`.
+- **Use DeepSeek models for all LLM agents, never Anthropic models (2026-12-12).** Provider: Sable API at `https://sableapi.com/v1/chat/completions`, model `deepseek-v4.1-flash-1017-uncensored`. Key lives in `.env` as `DEEPSEEK_API_KEY`. `DEEPSEEK_BASE_URL` and `DEEPSEEK_MODEL` override the endpoint.
 
 ### Still open
 

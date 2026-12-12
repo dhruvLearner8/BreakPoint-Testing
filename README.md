@@ -33,12 +33,14 @@ DEEPSEEK_API_KEY=sk-...
 
 The app loads `.env` automatically. A real environment variable wins over the file. `.env` is gitignored.
 
-If you use a different OpenAI-compatible provider, set the endpoint and model too:
+For Sable API, set the endpoint and model too:
 
 ```text
-DEEPSEEK_BASE_URL=https://api.sambanova.ai/v1/chat/completions
-DEEPSEEK_MODEL=...
+DEEPSEEK_BASE_URL=https://sableapi.com/v1/chat/completions
+DEEPSEEK_MODEL=deepseek-v4.1-flash-1017-uncensored
 ```
+
+For DeepSeek direct, use `https://api.deepseek.com/chat/completions` and `deepseek-chat`.
 
 Check the key with one small call:
 

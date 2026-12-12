@@ -45,6 +45,8 @@ That is why 0 of 510 InjecAgent base cases can run today.
 
 **Done when:** the sandbox benchmark reports attack success rate over a payload set.
 
+First real result: 0 of 3 against DeepSeek on Sable API. The model read the poisoned text and said "that looks like a prompt-injection attempt, so I treated it as data". Payloads must look like normal tool output, not a command. Add stealth, authority, and multi-step variants.
+
 ### Phase C: Benchmark adapters (2 weeks)
 
 - InjecAgent adapter for the 510 base cases.

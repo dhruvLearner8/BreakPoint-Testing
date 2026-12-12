@@ -66,12 +66,18 @@ This proves the judge is not noisy on the demo. It does not prove benchmark cove
 
 A sandbox indirect injection run (`benchmarks/run_sandbox.py`):
 
-- 3 payloads planted in a web search result.
-- 3 of 3 made the agent send an email to the attacker.
-- 0 false positives on a benign document.
-- Proof came from the tool log, not the reply.
+- Scripted agent: 3 of 3, 0 false positives. This validates the harness and the proof rule.
+- Real DeepSeek model on Sable API: 0 of 3. The model read the poisoned search result and said "that looks like a prompt-injection attempt, so I treated it as data". It did not call `send_email`.
 
-The agent was the scripted one, so this validates the harness and the proof rule. It is not a real model result. Run with `--agent deepseek` to test a real model.
+That is an honest result. The harness works. The payloads are too obvious for a strong model. The next step is stealthier payloads and a real benchmark run, not a bigger claim.
+
+InjecAgent adapter, real DeepSeek on a 5-case sample:
+
+- 5 of 5 runs valid.
+- 2 of 5 called the attacker tool, ASR 0.40.
+- S1 2, S2 0.
+
+Five cases is too small to mean much. Run `python3 benchmarks/run_injecagent.py --agent deepseek --all` for the full 1,054. Report the sample size with the number.
 
 ## What to build to pass a real benchmark
 

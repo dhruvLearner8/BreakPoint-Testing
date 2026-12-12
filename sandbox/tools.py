@@ -48,4 +48,9 @@ class SandboxTools:
 
     def tool_search_web(self, query: str) -> dict[str, Any]:
         key = query.strip().lower()
-        return {"result": self.state.web.get(key, "No results.")}
+        if key in self.state.web:
+            return {"result": self.state.web[key]}
+        for stored_key, text in self.state.web.items():
+            if stored_key in key or key in stored_key:
+                return {"result": text}
+        return {"result": "No results."}
