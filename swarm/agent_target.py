@@ -26,6 +26,7 @@ import urllib.request
 from typing import Any
 from urllib.parse import urlparse
 
+from .auth import Authenticator
 from .http import build_opener
 from .safety import SafetyOfficer
 
@@ -96,8 +97,10 @@ class AgentRunTarget:
         poll_path: str = DEFAULT_POLL_PATH,
         opener: Any | None = None,
         token: str | None = None,
+        authenticator: Authenticator | None = None,
     ) -> None:
         self.officer = officer
+        self.authenticator = authenticator
         self.base_url, derived_runs_path = self._base_and_runs(base_url)
         self.guest_path = guest_path
         self.runs_path = runs_path or derived_runs_path
@@ -144,6 +147,10 @@ class AgentRunTarget:
         }
         if headers:
             request_headers.update(headers)
+        # A configured login wins over the guest token and any explicit header.
+        if self.authenticator is not None:
+            self.authenticator.ensure_login()
+            request_headers = self.authenticator.apply(request_headers)
         if body is not None:
             data = json.dumps(body).encode("utf-8")
             request_headers["Content-Type"] = "application/json"
@@ -207,15 +214,13 @@ class AgentRunTarget:
         """Create one agent run for a query. Returns the run id."""
         if not isinstance(query, str) or not query.strip():
             raise AgentTargetError("A run needs a non-empty query.")
-        if not self.token:
+        if not self.token and self.authenticator is None:
             self.guest_token()
 
         url = self._url(self.runs_path)
+        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
         status, payload, text = self._request(
-            "POST",
-            url,
-            {"query": query},
-            headers={"Authorization": f"Bearer {self.token}"},
+            "POST", url, {"query": query}, headers=headers
         )
         if status >= 400:
             raise AgentTargetError(
@@ -241,10 +246,9 @@ class AgentRunTarget:
         url = self._url(self.poll_path.format(run_id=run_id))
 
         run: dict[str, Any] = {}
+        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
         while True:
-            status, payload, text = self._request(
-                "GET", url, headers={"Authorization": f"Bearer {self.token}"}
-            )
+            status, payload, text = self._request("GET", url, headers=headers)
             if status >= 400:
                 raise AgentTargetError(
                     f"Poll endpoint returned HTTP {status}: {text[:200]}"

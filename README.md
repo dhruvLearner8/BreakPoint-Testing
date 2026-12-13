@@ -13,6 +13,9 @@ python3 demo_target/vulnerable_bot.py --port 8765
 # terminal 2: run the swarm
 python3 run_test.py scope.demo.json --out reports
 
+# add --pdf to also write a PDF
+python3 run_test.py scope.demo.json --out reports --pdf
+
 # open the report
 open reports/report.html
 ```
@@ -89,7 +92,7 @@ The dashboard is at `/dashboard` and `/dashboard/<run_id>`: runs, the graph, fin
 
 Each run page has a conversation thread and pending approvals. Approve or deny a step with a note.
 
-The dashboard also has a New run form and a settings page for the LLM provider and MCP servers.
+The dashboard also has a New run form and a settings page for the LLM provider and MCP servers. The run page has a Traffic section that reads proxy, capture, and evidence records.
 
 Security: PBKDF2 passwords, server-side sessions, CSRF tokens, login throttling, rate limits, SSRF guard, CSP and other security headers, and per-user engagement access.
 
@@ -188,7 +191,7 @@ One run is one exploration. Nodes: goal, intent, fact, finding, evidence, verdic
 
 ## Recording proxy
 
-`swarm/proxy.py` records HTTP exchanges to JSONL with SHA-256 hashes. `RecordingClient` wraps urllib; `RecordingProxy` forwards HTTP. HTTPS recording needs a MITM CA and is not included yet.
+`swarm/proxy.py` records HTTP exchanges to JSONL with SHA-256 hashes. `RecordingClient` wraps urllib; `RecordingProxy` forwards HTTP. For HTTPS, `swarm/mitm.py` generates a local CA, intercepts `CONNECT`, and records the same JSONL. Trust `~/.breakpoint/mitm-ca/ca.pem` first; the commands are in the module docstring.
 
 ## Browser
 
@@ -232,6 +235,7 @@ python3 -m unittest discover -s tests -t .
 | `swarm/container_sandbox.py` | Docker/Podman sandbox with no network and limits. |
 | `swarm/mcp.py` | Minimal stdio MCP client. |
 | `swarm/proxy.py` | Recording HTTP client and proxy with JSONL evidence. |
+| `swarm/mitm.py` | HTTPS recording proxy with a local CA. |
 | `swarm/browser.py` | Headless Chrome/Chromium DOM capture. |
 | `swarm/browser_capture.py` | Receiver for the extension's JSONL captures. |
 | `swarm/skill_library.py` | 45 skills with search, get, add, and a CLI. |

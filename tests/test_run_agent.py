@@ -15,6 +15,8 @@ sys.path.insert(0, str(ROOT))
 
 import run_agent  # noqa: E402
 from swarm.agent_loop import LLMPlanner, PolicyPlanner  # noqa: E402
+from swarm.auth import AuthError  # noqa: E402
+from swarm.pdf import PdfResult  # noqa: E402
 from swarm.skills import SkillResult  # noqa: E402
 
 ENDPOINT = "https://agent.example/api/runs"
@@ -39,17 +41,39 @@ class FakeOfficer:
 
 
 class FakeTarget:
-    def __init__(self, officer) -> None:
+    calls: list[dict] = []
+
+    def __init__(self, officer, authenticator=None, **kwargs) -> None:
         self.officer = officer
+        self.authenticator = authenticator
+        FakeTarget.calls.append(
+            {
+                "self": self,
+                "officer": officer,
+                "authenticator": authenticator,
+                **kwargs,
+            }
+        )
 
 
 class FakeSkills:
     """Canned skill results, shaped like the real Skills class."""
 
-    def __init__(self, officer, target=None) -> None:
+    calls_ctor: list[dict] = []
+
+    def __init__(self, officer, target=None, authenticator=None, **kwargs) -> None:
         self.officer = officer
         self.target = target
+        self.authenticator = authenticator
         self.calls: list[str] = []
+        FakeSkills.calls_ctor.append(
+            {
+                "officer": officer,
+                "target": target,
+                "authenticator": authenticator,
+                **kwargs,
+            }
+        )
 
     @staticmethod
     def _evidence(kind: str) -> dict:
@@ -96,14 +120,16 @@ class RunAgentParserTests(unittest.TestCase):
         self.assertEqual(defaults.out, "reports/agent")
         self.assertEqual(defaults.llm, "policy")
         self.assertEqual(defaults.max_steps, run_agent.DEFAULT_MAX_STEPS)
+        self.assertFalse(defaults.pdf)
 
         chosen = parser.parse_args(
             ["scope.test.json", "--out", "tmp/out", "--llm", "deepseek",
-             "--max-steps", "3"]
+             "--max-steps", "3", "--pdf"]
         )
         self.assertEqual(chosen.out, "tmp/out")
         self.assertEqual(chosen.llm, "deepseek")
         self.assertEqual(chosen.max_steps, 3)
+        self.assertTrue(chosen.pdf)
 
     def test_unknown_llm_is_rejected(self) -> None:
         with redirect_stderr(StringIO()):
@@ -116,6 +142,8 @@ class RunAgentParserTests(unittest.TestCase):
 class RunAgentMainTests(unittest.TestCase):
     def setUp(self) -> None:
         FakeOfficer.verified = 0
+        FakeTarget.calls = []
+        FakeSkills.calls_ctor = []
         self.tmp = tempfile.TemporaryDirectory()
         self.out = Path(self.tmp.name) / "agent"
 
@@ -138,6 +166,93 @@ class RunAgentMainTests(unittest.TestCase):
         self.assertIn("Coverage:", stdout)
         self.assertIn("Graph:", stdout)
         self.assertTrue((self.out / "graph.db").is_file())
+
+    def _run_with_fakes(self, argv: list[str]) -> tuple[int, str, str]:
+        with mock.patch.object(run_agent, "load_scope", return_value=SCOPE), \
+                mock.patch.object(run_agent, "SafetyOfficer", FakeOfficer), \
+                mock.patch.object(run_agent, "AgentRunTarget", FakeTarget), \
+                mock.patch.object(run_agent, "Skills", FakeSkills):
+            return run_main(argv)
+
+    def test_scope_credentials_build_authenticator_for_target_and_skills(self) -> None:
+        sentinel = object()
+        with mock.patch.object(run_agent, "Authenticator") as auth_cls:
+            auth_cls.from_scope.return_value = sentinel
+            code, _, stderr = self._run_with_fakes(
+                ["scope.test.json", "--out", str(self.out), "--max-steps", "2"]
+            )
+
+        self.assertEqual(code, 0, stderr)
+        auth_cls.from_scope.assert_called_once()
+        self.assertIs(auth_cls.from_scope.call_args.args[0], SCOPE)
+        self.assertIs(FakeTarget.calls[0]["authenticator"], sentinel)
+        self.assertIs(FakeSkills.calls_ctor[0]["authenticator"], sentinel)
+        self.assertIs(
+            FakeSkills.calls_ctor[0]["target"], FakeTarget.calls[0]["self"]
+        )
+
+    def test_no_credentials_passes_none(self) -> None:
+        with mock.patch.object(run_agent, "Authenticator") as auth_cls:
+            auth_cls.from_scope.return_value = None
+            code, _, stderr = self._run_with_fakes(
+                ["scope.test.json", "--out", str(self.out), "--max-steps", "2"]
+            )
+
+        self.assertEqual(code, 0, stderr)
+        self.assertIsNone(FakeTarget.calls[0]["authenticator"])
+        self.assertIsNone(FakeSkills.calls_ctor[0]["authenticator"])
+
+    def test_bad_credentials_stop_before_attacking(self) -> None:
+        with mock.patch.object(run_agent, "Authenticator") as auth_cls:
+            auth_cls.from_scope.side_effect = AuthError("bad credentials block")
+            code, stdout, stderr = self._run_with_fakes(
+                ["scope.test.json", "--out", str(self.out)]
+            )
+
+        self.assertEqual(code, 2)
+        self.assertIn("STOP: bad credentials block", stderr)
+        self.assertEqual(FakeTarget.calls, [])
+
+    def test_pdf_export_writes_html_and_prints_path(self) -> None:
+        with mock.patch.object(run_agent, "html_to_pdf") as pdf_mock:
+            pdf_mock.return_value = PdfResult(
+                True, str(self.out / "agent_report.pdf")
+            )
+            code, stdout, stderr = self._run_with_fakes(
+                ["scope.test.json", "--out", str(self.out),
+                 "--max-steps", "2", "--pdf"]
+            )
+
+        self.assertEqual(code, 0, stderr)
+        pdf_mock.assert_called_once()
+        html_arg, pdf_arg = pdf_mock.call_args.args
+        self.assertEqual(Path(html_arg), self.out / "agent_report.html")
+        self.assertEqual(Path(pdf_arg), self.out / "agent_report.pdf")
+        self.assertTrue(Path(html_arg).is_file())
+        self.assertIn("PDF:", stdout)
+        self.assertIn("agent_report.pdf", stdout)
+
+    def test_pdf_failure_is_reported_not_raised(self) -> None:
+        with mock.patch.object(run_agent, "html_to_pdf") as pdf_mock:
+            pdf_mock.return_value = PdfResult(
+                False, None, "No Chrome or Chromium found."
+            )
+            code, _, stderr = self._run_with_fakes(
+                ["scope.test.json", "--out", str(self.out),
+                 "--max-steps", "2", "--pdf"]
+            )
+
+        self.assertEqual(code, 0)
+        self.assertIn("PDF failed: No Chrome or Chromium found.", stderr)
+
+    def test_no_pdf_flag_skips_export(self) -> None:
+        with mock.patch.object(run_agent, "html_to_pdf") as pdf_mock:
+            code, _, stderr = self._run_with_fakes(
+                ["scope.test.json", "--out", str(self.out), "--max-steps", "2"]
+            )
+
+        self.assertEqual(code, 0, stderr)
+        pdf_mock.assert_not_called()
 
     def test_deepseek_uses_llm_planner_with_policy_fallback(self) -> None:
         fake_client = mock.Mock()

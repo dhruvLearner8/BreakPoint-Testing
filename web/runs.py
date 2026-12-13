@@ -75,6 +75,33 @@ def _read_json(path: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _read_json_any(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _read_jsonl(path: Path) -> list[dict[str, Any]]:
+    """Read a JSONL file, skipping blank lines and broken records."""
+    records: list[dict[str, Any]] = []
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    item = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(item, dict):
+                    records.append(item)
+    except OSError:
+        return []
+    return records
+
+
 def _open_readonly(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(
         path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5
@@ -323,6 +350,169 @@ def _coverage_summary(
     }
 
 
+TRAFFIC_FILES = (
+    "proxy.jsonl",
+    "browser_capture.jsonl",
+    "capture.jsonl",
+    "recording.jsonl",
+    "traffic.jsonl",
+)
+TRAFFIC_LIMIT = 200
+TRAFFIC_PREVIEW = 180
+
+
+def _preview(value: Any) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        try:
+            value = json.dumps(value, ensure_ascii=False)
+        except (TypeError, ValueError):
+            value = str(value)
+    text = " ".join(value.split())
+    if len(text) > TRAFFIC_PREVIEW:
+        text = text[: TRAFFIC_PREVIEW - 3].rstrip() + "..."
+    return text
+
+
+def _traffic_record(
+    record: dict[str, Any], source: str
+) -> dict[str, Any] | None:
+    """Normalise a proxy, capture, or evidence record for the view."""
+    replay = record.get("replay")
+    replay = replay if isinstance(replay, dict) else {}
+
+    method = str(record.get("method") or replay.get("method") or "")
+    url = str(record.get("url") or replay.get("url") or "")
+    if not url:
+        return None
+
+    status = record.get("status")
+    try:
+        status = int(status) if status is not None else None
+    except (TypeError, ValueError):
+        status = None
+
+    response = record.get("response")
+    request = record.get("request")
+    preview = _preview(response) or _preview(request)
+
+    digest = (
+        record.get("response_sha256")
+        or record.get("record_sha256")
+        or record.get("request_sha256")
+        or ""
+    )
+
+    return {
+        "method": method.upper() or "?",
+        "url": url,
+        "status": status,
+        "captured_at": str(
+            record.get("captured_at")
+            or record.get("client_captured_at")
+            or ""
+        ),
+        "hash": str(digest),
+        "preview": preview,
+        "source": source,
+    }
+
+
+def _evidence_traffic(directory: Path) -> list[dict[str, Any]]:
+    """Read evidence files. Prefer index.json, else the single files."""
+    evidence_dir = directory / "evidence"
+    if not evidence_dir.is_dir():
+        return []
+
+    items: list[Any] = []
+    index = evidence_dir / "index.json"
+    if index.is_file():
+        data = _read_json_any(index)
+        if isinstance(data, list):
+            items = data
+
+    if not items:
+        for path in sorted(evidence_dir.glob("*.json")):
+            if path.name == "index.json":
+                continue
+            item = _read_json(path)
+            if item is not None:
+                items.append(item)
+
+    records: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        record = _traffic_record(item, "evidence")
+        if record is not None:
+            records.append(record)
+    return records
+
+
+def load_traffic(directory: str | Path) -> dict[str, Any]:
+    """Collect recorded exchanges from the run directory, read-only.
+
+    Sources, in order: the recording proxy JSONL, the browser capture
+    JSONL, and the evidence files. Only files that exist are read.
+    """
+    directory = Path(directory)
+    records: list[dict[str, Any]] = []
+    sources: list[str] = []
+
+    seen = set()
+    for name in TRAFFIC_FILES:
+        path = directory / name
+        if not path.is_file():
+            continue
+        seen.add(path.resolve())
+        items = _read_jsonl(path)
+        for item in items:
+            label = str(item.get("source") or name.split(".")[0])
+            record = _traffic_record(item, label)
+            if record is not None:
+                records.append(record)
+        if items:
+            sources.append(name)
+
+    # Pick up other JSONL files that clearly hold recorded exchanges.
+    try:
+        extra = sorted(directory.glob("*.jsonl"))
+    except OSError:
+        extra = []
+    for path in extra:
+        if path.resolve() in seen:
+            continue
+        items = _read_jsonl(path)
+        if not items:
+            continue
+        if not any(
+            str(item.get("source") or "") in ("proxy", "browser", "client")
+            for item in items
+        ):
+            continue
+        sources.append(path.name)
+        for item in items:
+            record = _traffic_record(
+                item, str(item.get("source") or path.stem)
+            )
+            if record is not None:
+                records.append(record)
+
+    evidence = _evidence_traffic(directory)
+    if evidence:
+        sources.append("evidence")
+        records.extend(evidence)
+
+    return {
+        "records": records[:TRAFFIC_LIMIT],
+        "total": len(records),
+        "shown": min(len(records), TRAFFIC_LIMIT),
+        "truncated": len(records) > TRAFFIC_LIMIT,
+        "sources": sources,
+    }
+
+
 def load_run(
     engagement: dict[str, Any], data_dir: str | Path
 ) -> dict[str, Any]:
@@ -382,6 +572,7 @@ def load_run(
         )
 
     requests = report.get("requests")
+    traffic = load_traffic(directory)
     return {
         "id": engagement["id"],
         "name": engagement.get("name") or engagement["id"],
@@ -400,6 +591,7 @@ def load_run(
         "proven": int(report.get("proven") or 0),
         "coverage": coverage,
         "graph": graph,
+        "traffic": traffic,
         "evidence_count": evidence_count,
         "requests": requests if isinstance(requests, dict) else {},
         "report_available": (

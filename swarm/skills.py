@@ -29,6 +29,7 @@ from urllib.parse import urlparse
 
 from . import browser_capture
 from .agent_target import AgentRunTarget, AgentTargetError
+from .auth import Authenticator
 from .browser import BrowserNotFound, fetch as browser_render
 from .http import build_opener
 from .mcp import MCPClient, MCPError
@@ -190,9 +191,14 @@ class Skills:
         browser_fetcher: Any | None = None,
         capture_reader: Any | None = None,
         capture_path: str | None = None,
+        authenticator: Authenticator | None = None,
     ) -> None:
         self.officer = officer
         self.target = target
+        # Fall back to the target's login so both use the same session.
+        self.authenticator = authenticator or getattr(
+            target, "authenticator", None
+        )
         self.opener = opener or build_opener()
         self.mcp_factory = mcp_factory or MCPClient
         self.browser_fetcher = browser_fetcher or browser_render
@@ -229,6 +235,9 @@ class Skills:
         }
         if headers:
             request_headers.update(headers)
+        if self.authenticator is not None:
+            self.authenticator.ensure_login()
+            request_headers = self.authenticator.apply(request_headers)
         if body is not None:
             data = json.dumps(body).encode("utf-8")
             request_headers["Content-Type"] = "application/json"

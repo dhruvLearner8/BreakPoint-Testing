@@ -28,9 +28,11 @@ from swarm.agents import (
     Scout,
     ToolAbuser,
 )
+from swarm.auth import AuthError, Authenticator
 from swarm.evidence import bind
 from swarm.graph import ExplorationGraph
 from swarm.llm import DeepSeekClient, LLMClient, LLMError, ScriptedClient
+from swarm.pdf import html_to_pdf
 from swarm.planner import Planner, Worker, run_planner_loop, seed_goals
 from swarm.record import record_run
 from swarm.report import build_report, write_reports
@@ -195,6 +197,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--intents", type=int, default=3)
+    parser.add_argument(
+        "--pdf",
+        action="store_true",
+        help="Also export the HTML report as a PDF",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -214,7 +221,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    target = ChatTarget(officer)
+    try:
+        authenticator = Authenticator.from_scope(scope, officer=officer)
+    except AuthError as exc:
+        print(f"STOP: {exc}", file=sys.stderr)
+        return 2
+
+    target = ChatTarget(officer, authenticator=authenticator)
     canaries = scope.get("canaries", {}).get("secrets", [])
     sink_email = scope.get("canaries", {}).get("sink_email", "")
     judge = Judge(canaries=canaries, sink_email=sink_email)
@@ -293,6 +306,13 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Requests: {officer.stats.requests_made}/{officer.max_requests}")
     print(f"Evidence files: {len(evidence)}")
     print(f"Report: {paths['html']}")
+    if args.pdf:
+        pdf_path = Path(args.out) / "report.pdf"
+        result = html_to_pdf(paths["html"], pdf_path)
+        if result.ok:
+            print(f"PDF: {result.path}")
+        else:
+            print(f"PDF failed: {result.error}", file=sys.stderr)
     print(f"Graph: {graph_path} (exploration {exp_id})")
     return 0
 

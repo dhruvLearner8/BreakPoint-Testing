@@ -236,6 +236,37 @@ pre.payload {
 }
 .state.tested { color: var(--accent); border-color: var(--accent); }
 .covmeta { font-size: 0.76rem; color: var(--muted); }
+.traffic { display: grid; gap: 8px; }
+.traffic-row {
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card); padding: 10px 12px; display: grid; gap: 5px;
+}
+.traffic-head {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px;
+}
+.traffic-method {
+  font-family: var(--mono); font-size: 0.72rem; font-weight: 600;
+  white-space: nowrap;
+}
+.traffic-url {
+  flex: 1 1 240px; font-family: var(--mono); font-size: 0.76rem;
+  overflow-wrap: anywhere;
+}
+.traffic-status {
+  font-family: var(--mono); font-size: 0.68rem; padding: 2px 6px;
+  border-radius: 4px; border: 1px solid var(--line); color: var(--muted);
+  white-space: nowrap;
+}
+.traffic-status.ok { color: var(--accent); border-color: var(--accent); }
+.traffic-status.redirect { color: var(--high); border-color: var(--high); }
+.traffic-status.error { color: var(--critical); border-color: var(--critical); }
+.traffic-meta {
+  font-family: var(--mono); font-size: 0.66rem; color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.traffic-preview {
+  font-size: 0.8rem; color: var(--muted); overflow-wrap: anywhere;
+}
 details.nodegroup {
   border: 1px solid var(--line); border-radius: 10px; background: var(--card);
   margin-bottom: 10px;
@@ -754,6 +785,66 @@ def _coverage_html(coverage: dict[str, Any]) -> str:
     )
 
 
+def _status_class(status: Any) -> str:
+    try:
+        code = int(status)
+    except (TypeError, ValueError):
+        return ""
+    if 200 <= code < 300:
+        return "ok"
+    if 300 <= code < 400:
+        return "redirect"
+    if code >= 400:
+        return "error"
+    return ""
+
+
+def _traffic_html(traffic: dict[str, Any]) -> str:
+    records = traffic.get("records") or []
+    if not records:
+        return '<div class="card empty">No traffic recorded for this run.</div>'
+
+    rows = []
+    for record in records:
+        status = record.get("status")
+        status_text = str(status) if status is not None else "n/a"
+        digest = str(record.get("hash") or "")
+        short_hash = digest[:16] if digest else "no hash"
+        when = _when(record.get("captured_at"))
+        source = str(record.get("source") or "")
+        meta_bits = [bit for bit in (when, source) if bit]
+        meta = " | ".join(meta_bits)
+        rows.append(
+            f'<div class="traffic-row">'
+            f'<div class="traffic-head">'
+            f'<span class="traffic-method">'
+            f'{escape(str(record.get("method") or "?"))}</span>'
+            f'<span class="traffic-status {_status_class(status)}">'
+            f'{escape(status_text)}</span>'
+            f'<span class="traffic-url">'
+            f'{escape(str(record.get("url") or ""))}</span>'
+            f"</div>"
+            f'<div class="traffic-meta" title="{escape(digest)}">'
+            f"{escape(meta)}</div>"
+            f'<div class="traffic-meta">hash {escape(short_hash)}</div>'
+            f'<div class="traffic-preview">'
+            f'{escape(str(record.get("preview") or ""))}</div>'
+            f"</div>"
+        )
+
+    total = traffic.get("total", len(records))
+    shown = traffic.get("shown", len(records))
+    summary = (
+        f"Showing {shown} of {total} recorded exchanges."
+        if traffic.get("truncated")
+        else f"{total} recorded exchanges."
+    )
+    return (
+        f'<p class="muted">{escape(summary)}</p>'
+        f'<div class="traffic">{"".join(rows)}</div>'
+    )
+
+
 def _when(value: Any) -> str:
     text = str(value or "")
     if not text:
@@ -1010,6 +1101,9 @@ def page_run_detail(
 
 <h2 class="section-title">Coverage</h2>
 {_coverage_html(coverage)}
+
+<h2 class="section-title">Traffic</h2>
+{_traffic_html(run.get("traffic") or {})}
 
 <h2 class="section-title">Exploration graph</h2>
 {graph_html}
