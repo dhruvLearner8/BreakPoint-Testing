@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS engagements (
     verify_token TEXT NOT NULL,
     verify_url TEXT,
     max_requests INTEGER NOT NULL DEFAULT 120,
+    target_type TEXT NOT NULL DEFAULT 'chat',
     verified_at TEXT,
     status TEXT NOT NULL DEFAULT 'pending',
     created_at TEXT NOT NULL,
@@ -140,6 +141,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE engagements ADD COLUMN max_requests "
             "INTEGER NOT NULL DEFAULT 120"
+        )
+    if "target_type" not in columns:
+        conn.execute(
+            "ALTER TABLE engagements ADD COLUMN target_type "
+            "TEXT NOT NULL DEFAULT 'chat'"
         )
 
 
@@ -247,6 +253,7 @@ def create_engagement(
     verify_token: str,
     verify_url: str | None = None,
     max_requests: int = 120,
+    target_type: str = "chat",
 ) -> str:
     engagement_id = new_id("eng")
     with db(path) as conn:
@@ -254,8 +261,9 @@ def create_engagement(
             """
             INSERT INTO engagements
                 (id, user_id, name, target_url, target_host, origin,
-                 verify_token, verify_url, max_requests, status, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                 verify_token, verify_url, max_requests, target_type,
+                 status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
             """,
             (
                 engagement_id,
@@ -267,6 +275,7 @@ def create_engagement(
                 verify_token,
                 verify_url,
                 int(max_requests),
+                target_type,
                 now(),
             ),
         )

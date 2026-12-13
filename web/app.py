@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from web import db, runs, security, views
+from web import agent_scan, db, runs, security, views
 
 ROOT = Path(__file__).resolve().parent.parent
 ID_RE = re.compile(r"^[A-Za-z0-9_]+$")
@@ -34,6 +34,7 @@ MAX_BODY = 64 * 1024
 
 DEFAULT_CSP = (
     "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "script-src 'self' 'unsafe-inline'; "
     "img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; "
     "base-uri 'self'"
 )
@@ -87,6 +88,13 @@ class App:
         self.chat_limiter = security.RateLimiter(60, 60)
         self._run_threads: dict[str, threading.Thread] = {}
         self._run_lock = threading.Lock()
+
+        # Injectable agent-run pieces, so tests can run without a network.
+        self.agent_officer_factory = None
+        self.agent_target_factory = None
+        self.agent_skills_factory = None
+        self.agent_planner = None
+        self.agent_max_steps = agent_scan.DEFAULT_MAX_STEPS
 
     @property
     def cookie_name(self) -> str:
@@ -168,6 +176,24 @@ class App:
                 },
             }
             scope_path.write_text(json.dumps(scope, indent=2), encoding="utf-8")
+
+            if (engagement.get("target_type") or "chat") == "agent":
+                agent_scan.run_agent_scan(
+                    scope,
+                    out_dir,
+                    officer_factory=self.agent_officer_factory,
+                    target_factory=self.agent_target_factory,
+                    skills_factory=self.agent_skills_factory,
+                    planner=self.agent_planner,
+                    max_steps=self.agent_max_steps,
+                )
+                db.set_status(
+                    self.db_path,
+                    engagement["id"],
+                    "done",
+                    report_dir=str(out_dir),
+                )
+                return
 
             result = subprocess.run(
                 [
@@ -786,6 +812,7 @@ class Handler(BaseHTTPRequestHandler):
         verify_url = self._form_value(form, "verify_url").strip()
         token = self._form_value(form, "token").strip()
         max_raw = self._form_value(form, "max_requests").strip() or "120"
+        target_type = self._form_value(form, "target_type").strip().lower() or "chat"
 
         host, origin, url_error = security.validate_target_url(
             target, self.app.allow_private
@@ -795,6 +822,8 @@ class Handler(BaseHTTPRequestHandler):
         )
 
         error = url_error or verify_error
+        if not error and target_type not in ("chat", "agent"):
+            error = "Choose chat endpoint or agent run API."
         if not error and not (8 <= len(token) <= 512):
             error = "Token must be 8 to 512 characters."
         try:
@@ -813,6 +842,7 @@ class Handler(BaseHTTPRequestHandler):
                 new_target=target,
                 new_verify_url=verify_url,
                 new_max_requests=max_raw,
+                new_target_type=target_type,
             )
 
         name = urlparse(target).netloc or host or "New run"
@@ -826,6 +856,7 @@ class Handler(BaseHTTPRequestHandler):
             token,
             verify_url=verify_url,
             max_requests=max_requests,
+            target_type=target_type,
         )
 
         ok, detail = security.verify_token_at(
@@ -873,6 +904,7 @@ class Handler(BaseHTTPRequestHandler):
         new_target: str = "",
         new_verify_url: str = "",
         new_max_requests: str = "120",
+        new_target_type: str = "chat",
     ) -> Response:
         engagements = db.list_engagements(self.app.db_path, user["id"])
         run_list = runs.list_runs(engagements, self.app.data_dir)
@@ -885,6 +917,7 @@ class Handler(BaseHTTPRequestHandler):
                 new_target=new_target,
                 new_verify_url=new_verify_url,
                 new_max_requests=new_max_requests,
+                new_target_type=new_target_type,
             ),
             status,
         )

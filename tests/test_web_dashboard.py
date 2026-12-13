@@ -285,6 +285,11 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("Findings <b>1</b>", page)
         self.assertIn("2026-12-13 10:00:00 UTC", page)
         self.assertIn(f'/dashboard/{self.engagement_id}', page)
+        # Console shell and severity counts.
+        self.assertIn('class="sidebar"', page)
+        self.assertIn('class="topbar"', page)
+        self.assertIn('class="sevcounts"', page)
+        self.assertIn(">1</b> critical", page)
 
     def test_run_detail_renders_findings_and_coverage(self) -> None:
         summary = runs.load_run(self.engagement, self.data_dir)
@@ -301,6 +306,22 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("evidence/system_prompt_leak.json", page)
         self.assertIn(f'/engagements/{self.engagement_id}/report', page)
         self.assertIn('name="viewport"', page)
+        # Tabs, inline graph map, and the shared console shell.
+        for key in (
+            "overview",
+            "graph",
+            "findings",
+            "evidence",
+            "coverage",
+            "traffic",
+            "chat",
+        ):
+            self.assertIn(f'id="tab-{key}"', page)
+            self.assertIn(f'id="panel-{key}"', page)
+        self.assertIn("<svg", page)
+        self.assertIn('class="graph-svg"', page)
+        self.assertIn('class="sidebar"', page)
+        self.assertIn('class="topbar"', page)
 
     def test_run_detail_without_data_still_renders(self) -> None:
         engagement_id = db.create_engagement(

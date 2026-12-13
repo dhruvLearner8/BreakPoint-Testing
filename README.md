@@ -90,11 +90,11 @@ Sign up, add a chat endpoint, prove ownership with a token file or a meta tag, r
 
 `/` is a public landing page with the product story and pricing.
 
-The dashboard is at `/dashboard` and `/dashboard/<run_id>`: runs, the graph, findings with evidence, coverage, and the report link.
+The dashboard is at `/dashboard` and `/dashboard/<run_id>`: a dark console shell with a sidebar, run cards, and seven tabs: Overview, Graph, Findings, Evidence, Coverage, Traffic, and Chat. The Graph tab draws the node map as inline SVG.
 
 Each run page has a conversation thread and pending approvals. Approve or deny a step with a note.
 
-The dashboard also has a New run form and a settings page for the LLM provider and MCP servers. The run page has a Traffic section that reads proxy, capture, and evidence records.
+The New run form accepts a chat endpoint or an agent run API; agent runs use the autonomous loop. Settings stores the LLM provider and MCP servers. The Traffic tab reads proxy, capture, and evidence records.
 
 Security: PBKDF2 passwords, server-side sessions, CSRF tokens, login throttling, rate limits, SSRF guard, CSP and other security headers, and per-user engagement access.
 
@@ -257,6 +257,7 @@ python3 -m unittest discover -s tests -t .
 | `swarm/egress.py` | Egress allowlist policy and HTTP proxy. |
 | `extension/` | Chrome MV3 capture extension. |
 | `web/runs.py` | Read-only dashboard loaders. |
+| `web/agent_scan.py` | Web worker for agent-run targets. |
 | `swarm/evidence.py` | Evidence files with request and response hashes. |
 | `swarm/retest.py` | Retest logic and report. |
 | `demo_target/vulnerable_bot.py` | Deliberately vulnerable demo bot. `--safe` for the fixed build. |
