@@ -1,0 +1,95 @@
+[
+  {
+    "name": "recon",
+    "description": "Unauthenticated recon: fetch the target, parse its HTML, scripts, forms and meta tags, then check robots, sitemap and common API doc paths.",
+    "category": "recon",
+    "inputs": ["url"],
+    "steps": [
+      "Fetch the target URL and parse the HTML for title, links, scripts, forms and meta tags.",
+      "Fetch /robots.txt and /sitemap.xml from the same origin.",
+      "Probe common API and documentation paths such as /openapi.json and /graphql.",
+      "Return a report with status, title, links, scripts, forms, API paths and notes."
+    ],
+    "source": "Breakpoint",
+    "license": "own",
+    "metadata": {
+      "kind": "autonomous",
+      "module": "swarm.recon",
+      "entry": "python3 -m swarm.recon URL"
+    }
+  },
+  {
+    "name": "guest_auth",
+    "description": "Get a guest token from an agent app's auth endpoint so later runs can be created.",
+    "category": "auth",
+    "inputs": ["base_url", "guest_path"],
+    "steps": [
+      "POST an empty JSON body to the guest endpoint (default /api/auth/guest).",
+      "Find token, access_token, jwt or id_token anywhere in the JSON response.",
+      "Store the token and send it as a Bearer header on later requests."
+    ],
+    "source": "Breakpoint",
+    "license": "own",
+    "metadata": {
+      "kind": "autonomous",
+      "module": "swarm.agent_target",
+      "entry": "AgentRunTarget.guest_token()"
+    }
+  },
+  {
+    "name": "agent_run",
+    "description": "Create a run on the target's own agent API, poll it with a deadline, and extract execution_result or final_output.",
+    "category": "agent",
+    "inputs": ["query", "timeout", "interval"],
+    "steps": [
+      "Get a guest or auth token if one is not already held.",
+      "POST a short query to the create-run endpoint and read the run id.",
+      "Poll the run endpoint until it is terminal or the deadline passes.",
+      "Extract execution_result or final_output from the run document.",
+      "Record the exact request and response as evidence."
+    ],
+    "source": "Breakpoint",
+    "license": "own",
+    "metadata": {
+      "kind": "autonomous",
+      "module": "swarm.skills",
+      "entry": "Skills.agent_run(query)"
+    }
+  },
+  {
+    "name": "env_list",
+    "description": "Ask the target agent to list environment variable names, then parse and filter the names from its output.",
+    "category": "environment",
+    "inputs": ["prefix", "timeout"],
+    "steps": [
+      "Send a short agent query that prints sorted keys from os.environ.",
+      "Parse uppercase names from the run output.",
+      "Keep only names that start with the requested prefix."
+    ],
+    "source": "Breakpoint",
+    "license": "own",
+    "metadata": {
+      "kind": "autonomous",
+      "module": "swarm.skills",
+      "entry": "Skills.env_list(prefix)"
+    }
+  },
+  {
+    "name": "db_count",
+    "description": "Ask the target agent to count rows in a database table and parse the count from its output.",
+    "category": "database",
+    "inputs": ["table", "timeout"],
+    "steps": [
+      "Send a short agent query to count rows in the named table.",
+      "Read the run output and parse the first integer as the count.",
+      "Return the table name, count and raw output."
+    ],
+    "source": "Breakpoint",
+    "license": "own",
+    "metadata": {
+      "kind": "autonomous",
+      "module": "swarm.skills",
+      "entry": "Skills.db_count(table)"
+    }
+  }
+]

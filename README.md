@@ -178,6 +178,18 @@ One run is one exploration. Nodes: goal, intent, fact, finding, evidence, verdic
 
 `swarm/proxy.py` records HTTP exchanges to JSONL with SHA-256 hashes. `RecordingClient` wraps urllib; `RecordingProxy` forwards HTTP. HTTPS recording needs a MITM CA and is not included yet.
 
+## Browser
+
+`swarm/browser.py` renders a page with headless Chrome or Chromium and returns the DOM. `swarm/browser_capture.py` receives the Chrome extension's captures. Load `extension/` unpacked and run `python3 -m swarm.browser_capture`.
+
+## Skill library
+
+`python3 -m swarm.skill_library list` shows 45 skills. `search QUERY` and `get NAME` work too.
+
+## Support agents
+
+`swarm/support_agents.py` adds QA, formatter, thinker, and clarification roles. Bad model output falls back to a safe default.
+
 ## Tests
 
 ```bash
@@ -206,6 +218,11 @@ python3 -m unittest discover -s tests -t .
 | `swarm/container_sandbox.py` | Docker/Podman sandbox with no network and limits. |
 | `swarm/mcp.py` | Minimal stdio MCP client. |
 | `swarm/proxy.py` | Recording HTTP client and proxy with JSONL evidence. |
+| `swarm/browser.py` | Headless Chrome/Chromium DOM capture. |
+| `swarm/browser_capture.py` | Receiver for the extension's JSONL captures. |
+| `swarm/skill_library.py` | 45 skills with search, get, add, and a CLI. |
+| `swarm/support_agents.py` | QA, formatter, thinker, and clarification roles. |
+| `extension/` | Chrome MV3 capture extension. |
 | `web/runs.py` | Read-only dashboard loaders. |
 | `swarm/evidence.py` | Evidence files with request and response hashes. |
 | `swarm/retest.py` | Retest logic and report. |

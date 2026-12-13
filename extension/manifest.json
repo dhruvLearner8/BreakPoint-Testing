@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Breakpoint Capture",
+  "version": "0.1.0",
+  "description": "Records authenticated fetch and XHR calls from a page and posts them to the local Breakpoint receiver.",
+  "minimum_chrome_version": "111",
+  "background": {
+    "service_worker": "background.js"
+  },
+  "host_permissions": [
+    "http://127.0.0.1:8790/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ]
+}
