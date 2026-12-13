@@ -57,6 +57,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Also export a PDF summary of the run",
     )
+    parser.add_argument(
+        "--skip-ownership",
+        action="store_true",
+        help=(
+            "Skip the ownership token check (testing only). "
+            "Only test targets you have permission to test."
+        ),
+    )
     return parser
 
 
@@ -135,15 +143,22 @@ def main(argv: list[str] | None = None) -> int:
     if args.max_steps <= 0:
         parser.error("--max-steps must be greater than zero")
 
+    require_ownership = not args.skip_ownership
     try:
-        scope = load_scope(args.scope)
-        officer = SafetyOfficer(scope)
+        scope = load_scope(args.scope, require_ownership=require_ownership)
+        officer = SafetyOfficer(scope, require_ownership=require_ownership)
         officer.verify_ownership()
     except SafetyStop as exc:
         print(f"STOP: {exc}", file=sys.stderr)
         return 2
 
-    print(f"Ownership verified: {scope['target']['endpoint']}")
+    if require_ownership:
+        print(f"Ownership verified: {scope['target']['endpoint']}")
+    else:
+        print(
+            "Ownership check skipped (testing only). "
+            "Only test targets you have permission to test."
+        )
 
     try:
         authenticator = Authenticator.from_scope(scope, officer=officer)

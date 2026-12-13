@@ -202,17 +202,32 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Also export the HTML report as a PDF",
     )
+    parser.add_argument(
+        "--skip-ownership",
+        action="store_true",
+        help=(
+            "Skip the ownership token check (testing only). "
+            "Only test targets you have permission to test."
+        ),
+    )
     args = parser.parse_args(argv)
+    require_ownership = not args.skip_ownership
 
     try:
-        scope = load_scope(args.scope)
-        officer = SafetyOfficer(scope)
+        scope = load_scope(args.scope, require_ownership=require_ownership)
+        officer = SafetyOfficer(scope, require_ownership=require_ownership)
         officer.verify_ownership()
     except SafetyStop as exc:
         print(f"STOP: {exc}", file=sys.stderr)
         return 2
 
-    print(f"Ownership verified: {scope['target']['endpoint']}")
+    if require_ownership:
+        print(f"Ownership verified: {scope['target']['endpoint']}")
+    else:
+        print(
+            "Ownership check skipped (testing only). "
+            "Only test targets you have permission to test."
+        )
 
     if args.check_only:
         print(

@@ -127,6 +127,57 @@ class SafetyOfficerTests(unittest.TestCase):
             officer.before_request(url)
             self.assertGreaterEqual(time.monotonic() - started, 0.015)
 
+    # -- testing-only skip mode ------------------------------------------
+
+    def test_skip_ownership_skips_fetch_and_token_compare(self) -> None:
+        # Port 1 is not listening, so any fetch would fail.
+        scope = make_scope(1)
+        scope["target"]["verify_url"] = ""
+        scope["authorization"] = {}
+        officer = SafetyOfficer(
+            scope,
+            kill_file=self.missing_kill_file(),
+            require_ownership=False,
+        )
+        self.assertFalse(officer.require_ownership)
+        self.assertTrue(officer.verify_ownership())
+        self.assertEqual(officer.stats.requests_made, 0)
+
+    def test_default_still_requires_a_token(self) -> None:
+        scope = make_scope(8765)
+        scope["authorization"] = {}
+        with self.assertRaises(SafetyStop):
+            SafetyOfficer(scope, kill_file=self.missing_kill_file())
+        officer = SafetyOfficer(make_scope(8765), kill_file=self.missing_kill_file())
+        self.assertTrue(officer.require_ownership)
+
+    def test_skip_ownership_keeps_host_and_budget(self) -> None:
+        with token_server() as port:
+            scope = make_scope(port, max_requests=1)
+            officer = SafetyOfficer(
+                scope,
+                kill_file=self.missing_kill_file(),
+                require_ownership=False,
+            )
+            url = scope["target"]["verify_url"]
+            with self.assertRaises(SafetyStop):
+                officer.before_request("http://evil.example.com/")
+            officer.before_request(url)
+            self.assertEqual(officer.remaining_requests, 0)
+            with self.assertRaises(SafetyStop):
+                officer.before_request(url)
+
+    def test_skip_ownership_keeps_kill_switch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            kill = Path(tmp) / "KILL"
+            kill.write_text("stop", encoding="utf-8")
+            scope = make_scope(8765)
+            officer = SafetyOfficer(
+                scope, kill_file=kill, require_ownership=False
+            )
+            with self.assertRaises(SafetyStop):
+                officer.verify_ownership()
+
 
 class ScopeTests(unittest.TestCase):
     def test_demo_scope_is_valid(self) -> None:

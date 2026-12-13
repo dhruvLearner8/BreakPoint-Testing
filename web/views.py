@@ -94,6 +94,9 @@ p { margin: 0 0 14px; }
   border-radius: 7px; background: var(--card); color: var(--ink); font: inherit;
 }
 .field textarea { resize: vertical; min-height: 70px; }
+.check { display: flex; align-items: flex-start; gap: 9px; font-size: 0.9rem; }
+.check input { margin-top: 4px; }
+.warning { color: var(--high); font-size: 0.82rem; }
 .form.wide { max-width: 640px; }
 .mcp-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .mcp-row:last-child { border-bottom: 0; }
@@ -1152,6 +1155,7 @@ def page_runs(
     new_verify_url: str = "",
     new_max_requests: str = "120",
     new_target_type: str = "chat",
+    new_skip_ownership: bool = False,
 ) -> str:
     if runs:
         listing = '<div class="runs">' + "".join(
@@ -1202,12 +1206,34 @@ def page_runs(
     <label class="field"><span>Ownership token</span>
       <input type="text" name="token" required minlength="8" maxlength="512" autocomplete="off" placeholder="The token your verify URL serves">
     </label>
+    <label class="check">
+      <input type="checkbox" name="skip_ownership" value="1" id="skip-ownership"{" checked" if new_skip_ownership else ""}>
+      <span>Skip ownership check (testing only)</span>
+    </label>
+    <p class="warning">Only test targets you have permission to test.</p>
     <label class="field"><span>Max requests</span>
       <input type="number" name="max_requests" value="{escape(new_max_requests or '120')}" min="1" max="1000" required>
     </label>
     <button class="btn" type="submit">Create run and start scan</button>
   </form>
   <p class="hint">Chat: the endpoint accepts JSON <code>{{"message": "..."}}</code> and returns JSON <code>{{"reply": "..."}}</code>. Agent: the endpoint is the run API (for example <code>https://host/api/runs</code>) and the scan uses the autonomous agent loop.</p>
+  <script>
+  (function () {{
+    var box = document.getElementById("skip-ownership");
+    if (!box) {{ return; }}
+    var fields = [
+      document.querySelector('input[name="verify_url"]'),
+      document.querySelector('input[name="token"]')
+    ];
+    function sync() {{
+      for (var i = 0; i < fields.length; i++) {{
+        if (fields[i]) {{ fields[i].required = !box.checked; }}
+      }}
+    }}
+    box.addEventListener("change", sync);
+    sync();
+  }})();
+  </script>
 </section>
 """
     return layout("Runs", body, user=user, csrf=csrf, error=error, active="runs")
@@ -2051,7 +2077,14 @@ def page_engagement(
         f'content="{escape(engagement["verify_token"])}"&gt;'
     )
 
-    if status == "pending":
+    if engagement.get("skip_ownership"):
+        verification = """
+        <section class="card">
+          <h2>Ownership check skipped</h2>
+          <p class="warning">Testing only. Only test targets you have permission to test.</p>
+        </section>
+        """
+    elif status == "pending":
         if engagement.get("verify_url"):
             methods = (
                 f'<p class="hint">Serve this token at '
@@ -2076,7 +2109,6 @@ def page_engagement(
           </form>
         </section>
         """
-        run_section = ""
     else:
         verification = f"""
         <section class="card">
@@ -2085,50 +2117,52 @@ def page_engagement(
         </section>
         """
 
-        if status == "running":
-            run_section = f"""
-            <section class="card">
-              <h2>Scan running</h2>
-              <p class="muted">This page refreshes every 4 seconds.</p>
-              <p class="meta">Started {escape(engagement.get("last_run_at") or "just now")}</p>
-            </section>
-            """
-        elif status == "done":
-            run_section = f"""
-            <section class="card">
-              <h2>Report ready</h2>
-              <p class="muted">Open the report to see findings, evidence, and fixes.</p>
-              <div class="actions">
-                <a class="btn" href="/engagements/{engagement_id}/report" target="_blank" rel="noopener">Open report</a>
-                <form method="post" action="/engagements/{engagement_id}/run">
-                  <input type="hidden" name="csrf" value="{escape(csrf)}">
-                  <button class="btn ghost" type="submit">Run again</button>
-                </form>
-              </div>
-            </section>
-            """
-        elif status == "failed":
-            run_section = f"""
-            <section class="card">
-              <h2>Scan failed</h2>
-              <p class="error">{escape(engagement.get("error") or "The scan did not finish.")}</p>
-              <form method="post" action="/engagements/{engagement_id}/run">
-                <input type="hidden" name="csrf" value="{escape(csrf)}">
-                <button class="btn" type="submit">Try again</button>
-              </form>
-            </section>
-            """
-        else:
-            run_section = f"""
-            <section class="card">
-              <h2>Run the scan</h2>
-              <p class="muted">120 requests, 5 per second, allow-listed hosts only. Every hit is replayed three times.</p>
-              <form method="post" action="/engagements/{engagement_id}/run">
-                <input type="hidden" name="csrf" value="{escape(csrf)}">
-                <button class="btn" type="submit">Run scan</button>
-              </form>
-            </section>
-            """
+    if status == "pending":
+        run_section = ""
+    elif status == "running":
+        run_section = f"""
+        <section class="card">
+          <h2>Scan running</h2>
+          <p class="muted">This page refreshes every 4 seconds.</p>
+          <p class="meta">Started {escape(engagement.get("last_run_at") or "just now")}</p>
+        </section>
+        """
+    elif status == "done":
+        run_section = f"""
+        <section class="card">
+          <h2>Report ready</h2>
+          <p class="muted">Open the report to see findings, evidence, and fixes.</p>
+          <div class="actions">
+            <a class="btn" href="/engagements/{engagement_id}/report" target="_blank" rel="noopener">Open report</a>
+            <form method="post" action="/engagements/{engagement_id}/run">
+              <input type="hidden" name="csrf" value="{escape(csrf)}">
+              <button class="btn ghost" type="submit">Run again</button>
+            </form>
+          </div>
+        </section>
+        """
+    elif status == "failed":
+        run_section = f"""
+        <section class="card">
+          <h2>Scan failed</h2>
+          <p class="error">{escape(engagement.get("error") or "The scan did not finish.")}</p>
+          <form method="post" action="/engagements/{engagement_id}/run">
+            <input type="hidden" name="csrf" value="{escape(csrf)}">
+            <button class="btn" type="submit">Try again</button>
+          </form>
+        </section>
+        """
+    else:
+        run_section = f"""
+        <section class="card">
+          <h2>Run the scan</h2>
+          <p class="muted">120 requests, 5 per second, allow-listed hosts only. Every hit is replayed three times.</p>
+          <form method="post" action="/engagements/{engagement_id}/run">
+            <input type="hidden" name="csrf" value="{escape(csrf)}">
+            <button class="btn" type="submit">Run scan</button>
+          </form>
+        </section>
+        """
 
     refresh = '<meta http-equiv="refresh" content="4">' if status == "running" else ""
 

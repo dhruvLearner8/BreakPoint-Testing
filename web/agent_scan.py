@@ -141,18 +141,19 @@ def run_agent_scan(
     planner: Any | None = None,
     verify: Callable[[Any], Any] | None = None,
     max_steps: int = DEFAULT_MAX_STEPS,
+    require_ownership: bool = True,
 ) -> dict[str, Any]:
     """Run the agent loop and write report.json. Returns the report dict."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
 
     make_officer = officer_factory or SafetyOfficer
-    officer = make_officer(scope)
+    officer = make_officer(scope, require_ownership=require_ownership)
 
     # Prove the target serves the ownership token before any attack.
     if verify is not None:
         verify(officer)
-    else:
+    elif require_ownership:
         officer.verify_ownership()
 
     graph_path = out / "graph.db"

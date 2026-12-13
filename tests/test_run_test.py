@@ -31,8 +31,12 @@ SCOPE = {
 
 
 class FakeOfficer:
-    def __init__(self, scope) -> None:
+    last_kwargs: dict = {}
+
+    def __init__(self, scope, **kwargs) -> None:
         self.scope = scope
+        self.require_ownership = kwargs.get("require_ownership", True)
+        FakeOfficer.last_kwargs = dict(kwargs)
         self.remaining_requests = 50
         self.max_requests = 50
         self.stats = mock.Mock(requests_made=1)
@@ -142,6 +146,25 @@ class RunTestWiringTests(unittest.TestCase):
                 mock.patch.object(run_test, "html_to_pdf", pdf_mock), \
                 mock.patch.object(run_test, "Authenticator", auth_cls):
             return run_main(argv)
+
+    def test_ownership_is_required_by_default(self) -> None:
+        code, stdout, stderr = self._run(
+            ["scope.test.json", "--out", str(self.out)]
+        )
+
+        self.assertEqual(code, 0, stderr)
+        self.assertIs(FakeOfficer.last_kwargs.get("require_ownership"), True)
+        self.assertIn("Ownership verified", stdout)
+
+    def test_skip_ownership_flag_disables_the_check(self) -> None:
+        code, stdout, stderr = self._run(
+            ["scope.test.json", "--out", str(self.out), "--skip-ownership"]
+        )
+
+        self.assertEqual(code, 0, stderr)
+        self.assertIs(FakeOfficer.last_kwargs.get("require_ownership"), False)
+        self.assertIn("Ownership check skipped", stdout)
+        self.assertIn("permission to test", stdout)
 
     def test_scope_credentials_build_authenticator_for_chat_target(self) -> None:
         sentinel = object()

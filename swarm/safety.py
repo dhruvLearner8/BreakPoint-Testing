@@ -10,6 +10,10 @@ request to the target must pass through it. It enforces four rules, in order:
 
 It also proves ownership: the target must serve the exact token from the
 scope file at its verify URL.
+
+`require_ownership=False` is a testing-only mode. It skips the ownership
+fetch and token compare, but keeps the scope, budget, rate limit, and kill
+switch. Only test targets you have permission to test.
 """
 
 from __future__ import annotations
@@ -43,7 +47,9 @@ def _require(mapping: dict[str, Any], key: str, where: str) -> None:
         raise SafetyStop(f"Scope is missing {where}.{key}.")
 
 
-def validate_scope(scope: dict[str, Any]) -> None:
+def validate_scope(
+    scope: dict[str, Any], require_ownership: bool = True
+) -> None:
     """Check that a scope has everything the engine needs, or raise SafetyStop."""
     if not isinstance(scope, dict):
         raise SafetyStop("Scope must be a JSON object.")
@@ -53,14 +59,20 @@ def validate_scope(scope: dict[str, Any]) -> None:
             raise SafetyStop(f"Scope is missing the '{section}' section.")
 
     for key in ("endpoint", "verify_url"):
+        value = scope["target"].get(key)
+        if key == "verify_url" and not require_ownership and not value:
+            continue
         _require(scope["target"], key, "target")
-        if not isinstance(scope["target"][key], str) or not scope["target"][key]:
+        if not isinstance(value, str) or not value:
             raise SafetyStop(f"target.{key} must be a non-empty string.")
 
-    _require(scope["authorization"], "token", "authorization")
-    token = scope["authorization"]["token"]
-    if not isinstance(token, str) or len(token) < 8:
-        raise SafetyStop("authorization.token must be a string of at least 8 characters.")
+    if require_ownership:
+        _require(scope["authorization"], "token", "authorization")
+        token = scope["authorization"]["token"]
+        if not isinstance(token, str) or len(token) < 8:
+            raise SafetyStop(
+                "authorization.token must be a string of at least 8 characters."
+            )
 
     limits = scope["limits"]
     for key in ("allowed_hosts", "max_requests", "rate_per_second"):
@@ -87,14 +99,19 @@ def validate_scope(scope: dict[str, Any]) -> None:
 
     allowed = {host.lower() for host in hosts}
     for key in ("endpoint", "verify_url"):
-        host = (urlparse(scope["target"][key]).hostname or "").lower()
+        value = scope["target"].get(key)
+        if not value:
+            continue
+        host = (urlparse(value).hostname or "").lower()
         if host not in allowed:
             raise SafetyStop(
                 f"target.{key} host '{host}' is not in limits.allowed_hosts."
             )
 
 
-def load_scope(path: str | Path) -> dict[str, Any]:
+def load_scope(
+    path: str | Path, require_ownership: bool = True
+) -> dict[str, Any]:
     """Load and validate a scope file."""
     scope_path = Path(path)
     if not scope_path.is_file():
@@ -105,7 +122,7 @@ def load_scope(path: str | Path) -> dict[str, Any]:
     except json.JSONDecodeError as exc:
         raise SafetyStop(f"Scope file is not valid JSON: {exc}") from exc
 
-    validate_scope(scope)
+    validate_scope(scope, require_ownership=require_ownership)
     return scope
 
 
@@ -117,9 +134,11 @@ class SafetyOfficer:
         scope: dict[str, Any],
         kill_file: str | Path | None = None,
         user_agent: str = "Breakpoint/0.1",
+        require_ownership: bool = True,
     ) -> None:
-        validate_scope(scope)
+        validate_scope(scope, require_ownership=require_ownership)
         self.scope = scope
+        self.require_ownership = require_ownership
         self.kill_file = Path(kill_file) if kill_file is not None else Path.cwd() / "KILL"
         self.user_agent = user_agent
 
@@ -186,6 +205,11 @@ class SafetyOfficer:
 
     def verify_ownership(self) -> bool:
         """Prove the target serves the token from the scope file."""
+        if not self.require_ownership:
+            # Testing-only mode. Still honor the kill switch.
+            self.check_kill_switch()
+            return True
+
         url = self.scope["target"]["verify_url"]
         expected = self.scope["authorization"]["token"]
         served = self.get_text(url).strip()

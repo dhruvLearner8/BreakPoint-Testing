@@ -176,6 +176,7 @@ class App:
                 },
             }
             scope_path.write_text(json.dumps(scope, indent=2), encoding="utf-8")
+            require_ownership = not engagement.get("skip_ownership")
 
             if (engagement.get("target_type") or "chat") == "agent":
                 agent_scan.run_agent_scan(
@@ -186,6 +187,7 @@ class App:
                     skills_factory=self.agent_skills_factory,
                     planner=self.agent_planner,
                     max_steps=self.agent_max_steps,
+                    require_ownership=require_ownership,
                 )
                 db.set_status(
                     self.db_path,
@@ -195,14 +197,17 @@ class App:
                 )
                 return
 
+            command = [
+                sys.executable,
+                str(ROOT / "run_test.py"),
+                str(scope_path),
+                "--out",
+                str(out_dir),
+            ]
+            if not require_ownership:
+                command.append("--skip-ownership")
             result = subprocess.run(
-                [
-                    sys.executable,
-                    str(ROOT / "run_test.py"),
-                    str(scope_path),
-                    "--out",
-                    str(out_dir),
-                ],
+                command,
                 cwd=str(ROOT),
                 capture_output=True,
                 text=True,
@@ -813,18 +818,30 @@ class Handler(BaseHTTPRequestHandler):
         token = self._form_value(form, "token").strip()
         max_raw = self._form_value(form, "max_requests").strip() or "120"
         target_type = self._form_value(form, "target_type").strip().lower() or "chat"
+        skip_ownership = bool(
+            self._form_value(form, "skip_ownership").strip()
+        )
 
         host, origin, url_error = security.validate_target_url(
             target, self.app.allow_private
         )
-        _, _, verify_error = security.validate_target_url(
-            verify_url, self.app.allow_private
-        )
+        if verify_url:
+            _, _, verify_error = security.validate_target_url(
+                verify_url, self.app.allow_private
+            )
+        else:
+            verify_error = ""
 
         error = url_error or verify_error
         if not error and target_type not in ("chat", "agent"):
             error = "Choose chat endpoint or agent run API."
-        if not error and not (8 <= len(token) <= 512):
+        if not error and not skip_ownership and not verify_url:
+            error = "Verify URL is required."
+        if (
+            not error
+            and (not skip_ownership or token)
+            and not (8 <= len(token) <= 512)
+        ):
             error = "Token must be 8 to 512 characters."
         try:
             max_requests = int(max_raw)
@@ -843,6 +860,7 @@ class Handler(BaseHTTPRequestHandler):
                 new_verify_url=verify_url,
                 new_max_requests=max_raw,
                 new_target_type=target_type,
+                new_skip_ownership=skip_ownership,
             )
 
         name = urlparse(target).netloc or host or "New run"
@@ -854,27 +872,29 @@ class Handler(BaseHTTPRequestHandler):
             host,
             origin,
             token,
-            verify_url=verify_url,
+            verify_url=verify_url or None,
             max_requests=max_requests,
             target_type=target_type,
+            skip_ownership=skip_ownership,
         )
 
-        ok, detail = security.verify_token_at(
-            verify_url, token, self.app.allow_private
-        )
-        engagement = db.get_engagement(
-            self.app.db_path, engagement_id, user["id"]
-        )
-        if not ok:
-            return self._html(
-                views.page_engagement(
-                    user,
-                    engagement,
-                    session["csrf_token"],
-                    error=f"Could not verify: {detail}",
-                ),
-                400,
+        if not skip_ownership:
+            ok, detail = security.verify_token_at(
+                verify_url, token, self.app.allow_private
             )
+            engagement = db.get_engagement(
+                self.app.db_path, engagement_id, user["id"]
+            )
+            if not ok:
+                return self._html(
+                    views.page_engagement(
+                        user,
+                        engagement,
+                        session["csrf_token"],
+                        error=f"Could not verify: {detail}",
+                    ),
+                    400,
+                )
 
         db.set_verified(self.app.db_path, engagement_id)
         engagement = db.get_engagement(
@@ -905,6 +925,7 @@ class Handler(BaseHTTPRequestHandler):
         new_verify_url: str = "",
         new_max_requests: str = "120",
         new_target_type: str = "chat",
+        new_skip_ownership: bool = False,
     ) -> Response:
         engagements = db.list_engagements(self.app.db_path, user["id"])
         run_list = runs.list_runs(engagements, self.app.data_dir)
@@ -918,6 +939,7 @@ class Handler(BaseHTTPRequestHandler):
                 new_verify_url=new_verify_url,
                 new_max_requests=new_max_requests,
                 new_target_type=new_target_type,
+                new_skip_ownership=new_skip_ownership,
             ),
             status,
         )

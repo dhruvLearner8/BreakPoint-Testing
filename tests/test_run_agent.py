@@ -30,9 +30,12 @@ SCOPE = {
 
 class FakeOfficer:
     verified = 0
+    last_kwargs: dict = {}
 
-    def __init__(self, scope) -> None:
+    def __init__(self, scope, **kwargs) -> None:
         self.scope = scope
+        self.require_ownership = kwargs.get("require_ownership", True)
+        FakeOfficer.last_kwargs = dict(kwargs)
         self.remaining_requests = 50
 
     def verify_ownership(self) -> bool:
@@ -121,15 +124,17 @@ class RunAgentParserTests(unittest.TestCase):
         self.assertEqual(defaults.llm, "policy")
         self.assertEqual(defaults.max_steps, run_agent.DEFAULT_MAX_STEPS)
         self.assertFalse(defaults.pdf)
+        self.assertFalse(defaults.skip_ownership)
 
         chosen = parser.parse_args(
             ["scope.test.json", "--out", "tmp/out", "--llm", "deepseek",
-             "--max-steps", "3", "--pdf"]
+             "--max-steps", "3", "--pdf", "--skip-ownership"]
         )
         self.assertEqual(chosen.out, "tmp/out")
         self.assertEqual(chosen.llm, "deepseek")
         self.assertEqual(chosen.max_steps, 3)
         self.assertTrue(chosen.pdf)
+        self.assertTrue(chosen.skip_ownership)
 
     def test_unknown_llm_is_rejected(self) -> None:
         with redirect_stderr(StringIO()):
@@ -173,6 +178,17 @@ class RunAgentMainTests(unittest.TestCase):
                 mock.patch.object(run_agent, "AgentRunTarget", FakeTarget), \
                 mock.patch.object(run_agent, "Skills", FakeSkills):
             return run_main(argv)
+
+    def test_skip_ownership_flag_passes_through(self) -> None:
+        code, stdout, stderr = self._run_with_fakes(
+            ["scope.test.json", "--out", str(self.out),
+             "--max-steps", "2", "--skip-ownership"]
+        )
+
+        self.assertEqual(code, 0, stderr)
+        self.assertIs(FakeOfficer.last_kwargs.get("require_ownership"), False)
+        self.assertIn("Ownership check skipped", stdout)
+        self.assertIn("permission to test", stdout)
 
     def test_scope_credentials_build_authenticator_for_target_and_skills(self) -> None:
         sentinel = object()

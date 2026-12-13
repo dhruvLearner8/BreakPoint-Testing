@@ -285,6 +285,7 @@ python3 -m unittest discover -s tests -t .
 - Stay inside the allow-listed hosts, request budget, and rate limit.
 - Use planted canaries, never real customer data.
 - Create a file named `KILL` in the project root to stop a run.
+- For testing only, `--skip-ownership` or the web checkbox skips the token check. Use it only on targets you have permission to test.
 
 ## Status
 

@@ -36,11 +36,15 @@ TOKEN = "BP-OWNER-TEST-12345678"
 class FakeOfficer:
     """Stand-in for SafetyOfficer. No network, no scope validation."""
 
-    def __init__(self, scope: dict) -> None:
+    last_kwargs: dict = {}
+
+    def __init__(self, scope: dict, **kwargs) -> None:
         self.scope = scope
         self.user_agent = "BreakpointTest/1"
         self.timeout_seconds = 5.0
         self.remaining_requests = int(scope["limits"]["max_requests"])
+        self.require_ownership = kwargs.get("require_ownership", True)
+        FakeOfficer.last_kwargs = dict(kwargs)
         self.verified = False
         self.seen: list[str] = []
 
@@ -232,6 +236,103 @@ class AgentRunTests(unittest.TestCase):
         self.assertEqual(engagement["target_url"], ENDPOINT)
         self.assertEqual(engagement["max_requests"], 50)
         self.assertEqual(started[0]["target_type"], "agent")
+
+    def test_form_skip_ownership_makes_verify_fields_optional(self) -> None:
+        app = self._agent_app()
+        started: list[dict] = []
+        app.start_run = lambda engagement, user: (
+            started.append(dict(engagement)) or True
+        )
+        Handler.app = app
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        token = security.new_token(24)
+        expires = (
+            datetime.now(timezone.utc) + timedelta(hours=1)
+        ).isoformat(timespec="seconds")
+        db.create_session(
+            self.db_path,
+            self.user_id,
+            security.sha256_hex(token),
+            "csrf-token",
+            expires,
+        )
+        body = urllib.parse.urlencode(
+            {
+                "csrf": "csrf-token",
+                "target_type": "agent",
+                "target": ENDPOINT,
+                "verify_url": "",
+                "token": "",
+                "max_requests": "50",
+                "skip_ownership": "1",
+            }
+        ).encode("utf-8")
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}/runs/new", data=body, method="POST"
+        )
+        request.add_header("Cookie", f"bp_session={token}")
+
+        try:
+            with mock.patch("web.security.verify_token_at") as verify:
+                with urllib.request.urlopen(request, timeout=5) as response:
+                    self.assertEqual(response.status, 200)
+                    location = response.geturl()
+            verify.assert_not_called()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+        self.assertIn("/dashboard/eng_", location)
+        engagement_id = location.rsplit("/", 1)[-1]
+        engagement = db.get_engagement(
+            self.db_path, engagement_id, self.user_id
+        )
+        self.assertIsNotNone(engagement)
+        self.assertEqual(engagement["skip_ownership"], 1)
+        self.assertEqual(engagement["verify_token"], "")
+        self.assertEqual(started[0]["skip_ownership"], 1)
+
+    def test_worker_passes_skip_ownership_to_agent_scan(self) -> None:
+        engagement_id = db.create_engagement(
+            self.db_path,
+            self.user_id,
+            "Agent target, no token",
+            ENDPOINT,
+            "127.0.0.1",
+            "http://127.0.0.1:8766",
+            "",
+            verify_url=None,
+            max_requests=50,
+            target_type="agent",
+            skip_ownership=True,
+        )
+        engagement = db.get_engagement(
+            self.db_path, engagement_id, self.user_id
+        )
+        app = self._agent_app()
+        officers: list[FakeOfficer] = []
+
+        def factory(scope, **kwargs):
+            officer = FakeOfficer(scope, **kwargs)
+            officers.append(officer)
+            return officer
+
+        app.agent_officer_factory = factory
+        app._run_job(dict(engagement), dict(self.user))
+
+        updated = db.get_engagement(
+            self.db_path, engagement_id, self.user_id
+        )
+        self.assertEqual(updated["status"], "done")
+        self.assertIs(FakeOfficer.last_kwargs.get("require_ownership"), False)
+        self.assertFalse(officers[0].verified)
+        out_dir = self.data_dir / "reports" / engagement_id
+        self.assertTrue((out_dir / "report.json").is_file())
 
     # -- worker ----------------------------------------------------------
 
