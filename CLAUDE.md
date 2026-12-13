@@ -89,7 +89,7 @@ All links are claude.ai artifacts Dhruv can open.
 - **Edges:** `spawns` (goal to intent), `derived_from` (intent to earlier intent/fact), `yields` (intent to fact), `proves` (intent to finding).
 - Payload per node is free-form JSON, so attack content can change without schema changes.
 - `frontier(exp_id)` returns open intents: this is what the M3 planner will read.
-- Today the graph is filled **after** the run by `record.py`; attackers do not read it yet.
+- Rule mode fills the graph **after** the run by `record.py`. Planner mode reads and writes it live.
 
 ### Asset graph and anchors (done 2026-12-12)
 
@@ -98,6 +98,7 @@ All links are claude.ai artifacts Dhruv can open.
 - `anchors` link a node to an asset with a relation: `tested`, `uses`, `evidence`, `owns`, `reaches`.
 - `coverage(exp_id)` returns each asset with its intent count, finding count, and tested yes/no.
 - The full node, edge, asset, and message schema is in `AGENTIC_SCHEMA.md`. Typed contracts are in `swarm/schema.py`.
+- Planner mode is wired to it: the planner seeds the target endpoint and domain assets, reads coverage, and queues intents with `asset_ids`. The worker claims with a lease, captures an evidence node, anchors tested assets, and writes typed results, observations, and verdicts.
 
 ### How to run
 

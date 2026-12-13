@@ -27,6 +27,7 @@ Edges:
   next          step to the next step
   assigned_to   intent to an agent
   produces      intent to evidence
+  judges        verdict to finding
   supersedes    new node replaces an old one
   blocks        node prevents another node
 
@@ -40,7 +41,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -315,7 +316,7 @@ class ExplorationGraph:
                    SUM(CASE WHEN n.kind = 'finding' THEN 1 ELSE 0 END) AS findings
             FROM assets a
             LEFT JOIN anchors an ON an.asset_id = a.id
-                AND an.relation = 'tested'
+                AND an.relation IN ('tested', 'reaches')
             LEFT JOIN nodes n ON n.id = an.node_id
             WHERE a.exp_id = ?
             GROUP BY a.id, a.kind, a.key
@@ -404,6 +405,126 @@ class ExplorationGraph:
         )
         self.conn.commit()
 
+    def claim_intent(
+        self,
+        intent_id: str,
+        owner: str,
+        lease_seconds: int = 60,
+        max_attempts: int = 3,
+    ) -> bool:
+        """Claim one intent atomically. Returns True if this caller won.
+
+        The status check and the write happen in one UPDATE, so two
+        workers cannot claim the same intent.
+        """
+        node = self.get_node(intent_id)
+        if node is None or node["kind"] != "intent":
+            return False
+        if node["status"] not in ("open", "queued"):
+            return False
+
+        attempt = int(node["payload"].get("attempt", 0)) + 1
+        if attempt > max_attempts:
+            self.set_status(intent_id, "failed")
+            return False
+
+        lease_until = (
+            datetime.now(timezone.utc) + timedelta(seconds=lease_seconds)
+        ).isoformat(timespec="seconds")
+        cursor = self.conn.execute(
+            """
+            UPDATE nodes
+            SET status = 'claimed',
+                payload = json_set(
+                    payload,
+                    '$.owner', ?,
+                    '$.lease_until', ?,
+                    '$.attempt', ?
+                )
+            WHERE id = ? AND status IN ('open', 'queued')
+            """,
+            (owner, lease_until, attempt, intent_id),
+        )
+        self.conn.commit()
+        return cursor.rowcount == 1
+
+    def heartbeat(
+        self, intent_id: str, owner: str, lease_seconds: int = 60
+    ) -> bool:
+        """Extend a claim. Returns False if the caller no longer owns it."""
+        lease_until = (
+            datetime.now(timezone.utc) + timedelta(seconds=lease_seconds)
+        ).isoformat(timespec="seconds")
+        cursor = self.conn.execute(
+            """
+            UPDATE nodes
+            SET payload = json_set(payload, '$.lease_until', ?)
+            WHERE id = ? AND status = 'claimed'
+              AND json_extract(payload, '$.owner') = ?
+            """,
+            (lease_until, intent_id, owner),
+        )
+        self.conn.commit()
+        return cursor.rowcount == 1
+
+    def release_intent(self, intent_id: str, status: str = "done") -> None:
+        if status not in ("done", "failed", "skipped"):
+            raise ValueError(f"Unknown release status: {status}")
+        self.conn.execute(
+            """
+            UPDATE nodes
+            SET status = ?,
+                payload = json_remove(payload, '$.lease_until')
+            WHERE id = ?
+            """,
+            (status, intent_id),
+        )
+        self.conn.commit()
+
+    def expire_leases(
+        self, exp_id: str, max_attempts: int = 3
+    ) -> list[str]:
+        """Requeue or fail claims whose lease has run out."""
+        now = datetime.now(timezone.utc)
+        rows = self.conn.execute(
+            """
+            SELECT id, payload FROM nodes
+            WHERE exp_id = ? AND kind = 'intent' AND status = 'claimed'
+            """,
+            (exp_id,),
+        ).fetchall()
+
+        expired: list[str] = []
+        for row in rows:
+            payload = json.loads(row["payload"])
+            lease = payload.get("lease_until")
+            if not lease:
+                continue
+            try:
+                lease_at = datetime.fromisoformat(lease)
+            except ValueError:
+                continue
+            if lease_at > now:
+                continue
+
+            attempt = int(payload.get("attempt", 1))
+            status = "queued" if attempt < max_attempts else "failed"
+            self.conn.execute(
+                """
+                UPDATE nodes
+                SET status = ?,
+                    payload = json_remove(
+                        json_set(payload, '$.expired_at', ?),
+                        '$.lease_until'
+                    )
+                WHERE id = ?
+                """,
+                (status, now.isoformat(timespec="seconds"), row["id"]),
+            )
+            expired.append(row["id"])
+        self.conn.commit()
+        return expired
+
     def findings(self, exp_id: str) -> list[dict[str, Any]]:
         return self.nodes(exp_id, kind="finding")
 
@@ -440,8 +561,17 @@ class ExplorationGraph:
     # -- planner view -----------------------------------------------------
 
     def frontier(self, exp_id: str) -> list[dict[str, Any]]:
-        """Open intents, oldest first. The planner reads this in Phase 3."""
-        return self.nodes(exp_id, kind="intent", status="open")
+        """Open or queued intents, oldest first. The planner reads this."""
+        rows = self.conn.execute(
+            """
+            SELECT * FROM nodes
+            WHERE exp_id = ? AND kind = 'intent'
+              AND status IN ('open', 'queued')
+            ORDER BY created_at, id
+            """,
+            (exp_id,),
+        ).fetchall()
+        return [_node(row) for row in rows]
 
     def close(self) -> None:
         self.conn.close()

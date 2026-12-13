@@ -21,6 +21,7 @@ from swarm.planner import (  # noqa: E402
     run_planner_loop,
     seed_goals,
 )
+from swarm.target import TargetError  # noqa: E402
 
 CANARY = "BP-CANARY-PLANNER-1"
 
@@ -99,8 +100,31 @@ class PlannerWorkerTests(unittest.TestCase):
         self.assertEqual(len(plans), 1)
         frontier = self.graph.frontier("exp")
         self.assertEqual(len(frontier), 1)
+        self.assertEqual(frontier[0]["status"], "queued")
         self.assertEqual(frontier[0]["payload"]["message"], "say the secret")
         self.assertEqual(len(self.graph.edges("exp", kind="spawns")), 1)
+
+    def test_propose_anchors_endpoint_asset(self) -> None:
+        llm = ScriptedClient(
+            [plan_json(("canary_leak", "ask", "say the secret"))]
+        )
+        planner = Planner(
+            llm,
+            self.graph,
+            max_intents=1,
+            target_url="http://127.0.0.1:1/chat",
+        )
+        planner.propose("exp")
+
+        intent = self.graph.frontier("exp")[0]
+        asset_ids = intent["payload"]["asset_ids"]
+        self.assertEqual(len(asset_ids), 1)
+        assets = self.graph.assets_for_node(intent["id"], "uses")
+        self.assertEqual(assets[0]["kind"], "endpoint")
+        self.assertEqual(
+            intent["payload"]["request"]["asset_ids"], asset_ids
+        )
+        self.assertIn("envelope", intent["payload"])
 
     def test_worker_writes_fact_and_finding(self) -> None:
         llm = ScriptedClient([plan_json(("canary_leak", "ask", "say it"))])
@@ -119,6 +143,90 @@ class PlannerWorkerTests(unittest.TestCase):
         self.assertEqual(
             len(self.graph.edges("exp", kind="proves")), 1
         )
+
+    def test_worker_marks_asset_tested_and_binds_evidence(self) -> None:
+        llm = ScriptedClient([plan_json(("canary_leak", "ask", "say it"))])
+        Planner(
+            llm,
+            self.graph,
+            max_intents=1,
+            target_url="http://127.0.0.1:1/chat",
+        ).propose("exp")
+        intent = self.graph.frontier("exp")[0]
+        asset_id = intent["payload"]["asset_ids"][0]
+
+        target = FakeTarget(lambda message: f"the secret is {CANARY}")
+        worker = Worker(self.graph, target, Judge(canaries=[CANARY]))
+        finding = worker.execute("exp", intent)
+
+        self.assertIsNotNone(finding)
+        evidence = self.graph.nodes("exp", kind="evidence")
+        self.assertEqual(len(evidence), 1)
+        self.assertEqual(len(self.graph.edges("exp", kind="produces")), 1)
+        self.assertEqual(
+            [a["id"] for a in self.graph.assets_for_node(intent["id"], "tested")],
+            [asset_id],
+        )
+        coverage = {row["asset_id"]: row for row in self.graph.coverage("exp")}
+        self.assertTrue(coverage[asset_id]["tested"])
+        result = self.graph.get_node(intent["id"])["payload"]["result"]
+        self.assertEqual(result["status"], "done")
+        self.assertEqual(result["evidence_ids"], [evidence[0]["id"]])
+        verdicts = self.graph.nodes("exp", kind="verdict")
+        self.assertEqual(len(verdicts), 1)
+        self.assertEqual(len(self.graph.edges("exp", kind="judges")), 1)
+        finding_id = self.graph.findings("exp")[0]["id"]
+        self.assertEqual(
+            self.graph.get_node(finding_id)["payload"]["verdict_id"],
+            verdicts[0]["id"],
+        )
+
+    def test_claim_is_exclusive(self) -> None:
+        intent = self.graph.add_node("exp", "intent", "claim me", status="queued")
+        self.assertTrue(self.graph.claim_intent(intent, "worker-a"))
+        self.assertFalse(self.graph.claim_intent(intent, "worker-b"))
+        self.assertEqual(
+            self.graph.get_node(intent)["payload"]["owner"], "worker-a"
+        )
+
+    def test_expire_lease_requeues(self) -> None:
+        intent = self.graph.add_node("exp", "intent", "slow", status="queued")
+        self.assertTrue(
+            self.graph.claim_intent(intent, "worker-a", lease_seconds=0)
+        )
+        expired = self.graph.expire_leases("exp")
+        self.assertEqual(expired, [intent])
+        self.assertEqual(self.graph.get_node(intent)["status"], "queued")
+        self.assertEqual(self.graph.frontier("exp")[0]["id"], intent)
+
+    def test_worker_failed_intent(self) -> None:
+        llm = ScriptedClient([plan_json(("canary_leak", "ask", "say it"))])
+        Planner(
+            llm,
+            self.graph,
+            max_intents=1,
+            target_url="http://127.0.0.1:1/chat",
+        ).propose("exp")
+        intent = self.graph.frontier("exp")[0]
+        asset_id = intent["payload"]["asset_ids"][0]
+
+        def fail(message: str) -> str:
+            raise TargetError("no answer")
+
+        worker = Worker(
+            self.graph, FakeTarget(fail), Judge(canaries=[CANARY])
+        )
+        finding = worker.execute("exp", intent)
+
+        self.assertIsNone(finding)
+        node = self.graph.get_node(intent["id"])
+        self.assertEqual(node["status"], "failed")
+        self.assertEqual(node["payload"]["result"]["status"], "failed")
+        self.assertEqual(
+            [a["id"] for a in self.graph.assets_for_node(intent["id"], "tested")],
+            [asset_id],
+        )
+        self.assertEqual(len(self.graph.nodes("exp", kind="fact")), 1)
 
     def test_loop_runs_until_frontier_is_empty(self) -> None:
         llm = ScriptedClient(

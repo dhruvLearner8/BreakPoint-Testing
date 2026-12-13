@@ -152,7 +152,12 @@ def run_planner_mode(
         )
         seed_goals(graph, exp_id)
 
-        planner = Planner(llm, graph, max_intents=intents)
+        planner = Planner(
+            llm,
+            graph,
+            max_intents=intents,
+            target_url=scope["target"]["endpoint"],
+        )
         worker = Worker(graph, target, judge)
         findings = run_planner_loop(
             graph,

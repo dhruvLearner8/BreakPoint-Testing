@@ -131,6 +131,16 @@ class GraphTests(unittest.TestCase):
         self.assertFalse(coverage[asset]["tested"])
         self.assertEqual(coverage[asset]["intents"], 0)
 
+    def test_coverage_counts_findings_with_reaches(self) -> None:
+        asset = self.graph.add_asset(
+            "exp-1", "endpoint", "https://example.com/chat"
+        )
+        finding = self.graph.add_node("exp-1", "finding", "leak")
+        self.graph.link_anchor(finding, asset, relation="reaches")
+        coverage = {row["asset_id"]: row for row in self.graph.coverage("exp-1")}
+        self.assertEqual(coverage[asset]["findings"], 1)
+        self.assertFalse(coverage[asset]["tested"])
+
     def test_anchor_relation_filter(self) -> None:
         asset = self.graph.add_asset("exp-1", "tool", "http")
         intent = self.graph.add_node("exp-1", "intent", "probe")

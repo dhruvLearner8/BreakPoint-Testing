@@ -51,6 +51,7 @@ class EdgeKind(str, Enum):
     NEXT = "next"
     ASSIGNED_TO = "assigned_to"
     PRODUCES = "produces"
+    JUDGES = "judges"
     SUPERSEDES = "supersedes"
     BLOCKS = "blocks"
 

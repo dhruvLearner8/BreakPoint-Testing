@@ -56,6 +56,7 @@ The common pattern in all of them: a loop of plan, act, observe, write back, rep
 | `next` | step to step | Order. |
 | `assigned_to` | intent to agent | Owner. |
 | `produces` | intent to evidence | Captured proof. |
+| `judges` | verdict to finding | The judge decision. |
 | `supersedes` | node to node | New node replaces old. |
 | `blocks` | node to node | Prevents progress. |
 
@@ -296,14 +297,17 @@ Goal: break the chat endpoint.
 
 - Assets and anchors in `swarm/graph.py`: `add_asset`, `assets`, `link_anchor`, `assets_for_node`, `nodes_for_asset`, `coverage`.
 - Typed contracts in `swarm/schema.py`: node kinds, edge kinds, asset kinds, anchor relations, intent states, roles, message envelopes and payloads.
-- Tests: 16 graph tests pass.
+- Planner: seeds the target endpoint and domain assets, reads coverage, attaches `asset_ids` to each intent, and stores an `IntentRequest` plus an `Envelope`.
+- Worker: claims an intent with a lease, heartbeats, captures an evidence node, anchors the intent as `tested`, writes an `IntentResult`, an `Observation`, and a `Verdict`.
+- Graph claims: `claim_intent`, `heartbeat`, `release_intent`, `expire_leases`.
+- Tests: 16 graph tests and 13 planner tests pass.
 
 ## Build order
 
 1. Assets and anchors. Done.
 2. Typed schema module. Done.
-3. Planner and worker messages. Next.
-4. Leases and heartbeats. Next.
+3. Planner and worker messages. Done.
+4. Leases and heartbeats. Done.
 5. Coverage report. Next.
 6. Recording proxy. Later.
 7. Container sandbox. Later.
