@@ -1,4 +1,4 @@
-"""SQLite exploration graph.
+"""SQLite graph: exploration, assets, and anchors.
 
 One engagement is one exploration. The graph stores:
 
@@ -6,16 +6,33 @@ One engagement is one exploration. The graph stores:
   intent   one concrete attack step
   fact     something observed from the target
   finding  a confirmed vulnerability with proof
+  hint     a lead that is not yet a fact
+  task     a planner todo item
+  step     one ordered step in a task
+  evidence a captured request/response or tool log
+  verdict  a judge decision
+  report   a finished deliverable
+
+Assets are separate from exploration nodes:
+
+  asset    domain, subdomain, ip, service, app, endpoint, tool,
+           data_store, identity
 
 Edges:
   spawns        goal to intent
   derived_from  intent or finding to an earlier node it relied on
   yields        intent to fact
   proves        intent to finding
+  depends_on    node to a prerequisite node or fact
+  next          step to the next step
+  assigned_to   intent to an agent
+  produces      intent to evidence
+  supersedes    new node replaces an old one
+  blocks        node prevents another node
 
-Node payloads are free-form JSON, so attack content can change without a
-schema change. `frontier()` returns open intents: that is what the planner
-reads in Phase 3.
+Anchors link exploration nodes to assets. They power coverage: which
+assets were tested, and which were not. `frontier()` returns open intents:
+that is what the planner reads.
 """
 
 from __future__ import annotations
@@ -27,9 +44,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-NODE_KINDS = ("goal", "intent", "fact", "finding")
-EDGE_KINDS = ("spawns", "derived_from", "yields", "proves")
-STATUSES = ("open", "running", "done", "failed", "skipped")
+from swarm.schema import (
+    AnchorRelation,
+    AssetKind,
+    EdgeKind,
+    IntentStatus,
+    NodeKind,
+)
+
+NODE_KINDS = tuple(kind.value for kind in NodeKind)
+EDGE_KINDS = tuple(kind.value for kind in EdgeKind)
+ASSET_KINDS = tuple(kind.value for kind in AssetKind)
+ANCHOR_RELATIONS = tuple(relation.value for relation in AnchorRelation)
+STATUSES = tuple(status.value for status in IntentStatus)
 
 
 def _now() -> str:
@@ -47,6 +74,18 @@ def _node(row: sqlite3.Row) -> dict[str, Any]:
         "kind": row["kind"],
         "status": row["status"],
         "title": row["title"],
+        "payload": json.loads(row["payload"]),
+        "created_at": row["created_at"],
+    }
+
+
+def _asset(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "exp_id": row["exp_id"],
+        "kind": row["kind"],
+        "key": row["key"],
+        "parent_id": row["parent_id"],
         "payload": json.loads(row["payload"]),
         "created_at": row["created_at"],
     }
@@ -94,6 +133,27 @@ class ExplorationGraph:
                 ON edges(exp_id, src);
             CREATE INDEX IF NOT EXISTS idx_edges_exp_dst
                 ON edges(exp_id, dst);
+            CREATE TABLE IF NOT EXISTS assets (
+                id TEXT PRIMARY KEY,
+                exp_id TEXT NOT NULL REFERENCES explorations(id) ON DELETE CASCADE,
+                kind TEXT NOT NULL,
+                key TEXT NOT NULL,
+                parent_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+                payload TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL,
+                UNIQUE(exp_id, kind, key)
+            );
+            CREATE TABLE IF NOT EXISTS anchors (
+                node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+                asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+                relation TEXT NOT NULL DEFAULT 'tested',
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (node_id, asset_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_assets_exp_kind
+                ON assets(exp_id, kind);
+            CREATE INDEX IF NOT EXISTS idx_anchors_asset
+                ON anchors(asset_id);
             """
         )
         self.conn.commit()
@@ -125,6 +185,152 @@ class ExplorationGraph:
                 "target": row["target"],
                 "created_at": row["created_at"],
                 "meta": json.loads(row["meta"]),
+            }
+            for row in rows
+        ]
+
+    # -- assets and anchors ----------------------------------------------
+
+    def add_asset(
+        self,
+        exp_id: str,
+        kind: str,
+        key: str,
+        parent_id: str | None = None,
+        payload: dict[str, Any] | None = None,
+        asset_id: str | None = None,
+    ) -> str:
+        """Add or update an asset. Returns the stable asset id.
+
+        Assets are unique per exploration, kind and key, so repeated
+        observations of the same endpoint do not create duplicates.
+        """
+        if kind not in ASSET_KINDS:
+            raise ValueError(f"Unknown asset kind: {kind}")
+        if not key:
+            raise ValueError("Asset key must not be empty.")
+
+        asset_id = asset_id or _new_id("asset")
+        self.conn.execute(
+            """
+            INSERT INTO assets (id, exp_id, kind, key, parent_id, payload, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(exp_id, kind, key) DO UPDATE SET
+                payload = excluded.payload,
+                parent_id = COALESCE(excluded.parent_id, assets.parent_id)
+            """,
+            (
+                asset_id,
+                exp_id,
+                kind,
+                key,
+                parent_id,
+                json.dumps(payload or {}),
+                _now(),
+            ),
+        )
+        self.conn.commit()
+        row = self.conn.execute(
+            "SELECT id FROM assets WHERE exp_id = ? AND kind = ? AND key = ?",
+            (exp_id, kind, key),
+        ).fetchone()
+        return row["id"]
+
+    def get_asset(self, asset_id: str) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT * FROM assets WHERE id = ?", (asset_id,)
+        ).fetchone()
+        return _asset(row) if row else None
+
+    def assets(
+        self, exp_id: str, kind: str | None = None
+    ) -> list[dict[str, Any]]:
+        query = "SELECT * FROM assets WHERE exp_id = ?"
+        params: list[Any] = [exp_id]
+        if kind is not None:
+            query += " AND kind = ?"
+            params.append(kind)
+        query += " ORDER BY created_at, id"
+        return [_asset(row) for row in self.conn.execute(query, params).fetchall()]
+
+    def link_anchor(
+        self, node_id: str, asset_id: str, relation: str = "tested"
+    ) -> None:
+        """Tie an exploration node to an asset. Idempotent per pair.
+
+        `relation` says why the link exists: tested, uses, evidence,
+        owns, or reaches. Coverage counts only `tested`.
+        """
+        if relation not in ANCHOR_RELATIONS:
+            raise ValueError(f"Unknown anchor relation: {relation}")
+        self.conn.execute(
+            """
+            INSERT INTO anchors (node_id, asset_id, relation, created_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(node_id, asset_id) DO UPDATE SET
+                relation = excluded.relation
+            """,
+            (node_id, asset_id, relation, _now()),
+        )
+        self.conn.commit()
+
+    def assets_for_node(
+        self, node_id: str, relation: str | None = None
+    ) -> list[dict[str, Any]]:
+        query = """
+            SELECT a.* FROM assets a
+            JOIN anchors an ON an.asset_id = a.id
+            WHERE an.node_id = ?
+        """
+        params: list[Any] = [node_id]
+        if relation is not None:
+            query += " AND an.relation = ?"
+            params.append(relation)
+        query += " ORDER BY a.created_at, a.id"
+        rows = self.conn.execute(query, params).fetchall()
+        return [_asset(row) for row in rows]
+
+    def nodes_for_asset(
+        self, asset_id: str, relation: str | None = None
+    ) -> list[dict[str, Any]]:
+        query = """
+            SELECT n.* FROM nodes n
+            JOIN anchors an ON an.node_id = n.id
+            WHERE an.asset_id = ?
+        """
+        params: list[Any] = [asset_id]
+        if relation is not None:
+            query += " AND an.relation = ?"
+            params.append(relation)
+        query += " ORDER BY n.created_at, n.id"
+        rows = self.conn.execute(query, params).fetchall()
+        return [_node(row) for row in rows]
+
+    def coverage(self, exp_id: str) -> list[dict[str, Any]]:
+        """Per-asset coverage: intents and findings anchored to each asset."""
+        rows = self.conn.execute(
+            """
+            SELECT a.id, a.kind, a.key,
+                   SUM(CASE WHEN n.kind = 'intent' THEN 1 ELSE 0 END) AS intents,
+                   SUM(CASE WHEN n.kind = 'finding' THEN 1 ELSE 0 END) AS findings
+            FROM assets a
+            LEFT JOIN anchors an ON an.asset_id = a.id
+                AND an.relation = 'tested'
+            LEFT JOIN nodes n ON n.id = an.node_id
+            WHERE a.exp_id = ?
+            GROUP BY a.id, a.kind, a.key
+            ORDER BY a.kind, a.key
+            """,
+            (exp_id,),
+        ).fetchall()
+        return [
+            {
+                "asset_id": row["id"],
+                "kind": row["kind"],
+                "key": row["key"],
+                "intents": int(row["intents"] or 0),
+                "findings": int(row["findings"] or 0),
+                "tested": int(row["intents"] or 0) > 0,
             }
             for row in rows
         ]

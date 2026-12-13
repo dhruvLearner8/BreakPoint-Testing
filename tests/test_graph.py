@@ -69,6 +69,102 @@ class GraphTests(unittest.TestCase):
         self.assertEqual(len(self.graph.nodes("exp-1", kind="goal")), 1)
         self.assertEqual(len(self.graph.nodes("exp-1", kind="fact")), 1)
 
+    def test_add_asset_dedupes_by_kind_and_key(self) -> None:
+        first = self.graph.add_asset(
+            "exp-1", "endpoint", "https://example.com/chat"
+        )
+        second = self.graph.add_asset(
+            "exp-1",
+            "endpoint",
+            "https://example.com/chat",
+            payload={"seen": 2},
+        )
+        self.assertEqual(first, second)
+        self.assertEqual(len(self.graph.assets("exp-1")), 1)
+        self.assertEqual(self.graph.get_asset(first)["payload"], {"seen": 2})
+
+    def test_asset_parent_child(self) -> None:
+        domain = self.graph.add_asset("exp-1", "domain", "example.com")
+        endpoint = self.graph.add_asset(
+            "exp-1",
+            "endpoint",
+            "https://example.com/chat",
+            parent_id=domain,
+        )
+        self.assertEqual(self.graph.get_asset(endpoint)["parent_id"], domain)
+
+    def test_unknown_asset_kind_is_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            self.graph.add_asset("exp-1", "nonsense", "x")
+
+    def test_asset_requires_key(self) -> None:
+        with self.assertRaises(ValueError):
+            self.graph.add_asset("exp-1", "endpoint", "")
+
+    def test_anchor_and_coverage(self) -> None:
+        asset = self.graph.add_asset(
+            "exp-1", "endpoint", "https://example.com/chat"
+        )
+        intent = self.graph.add_node("exp-1", "intent", "probe chat")
+        finding = self.graph.add_node("exp-1", "finding", "leak")
+        self.graph.link_anchor(intent, asset)
+        self.graph.link_anchor(finding, asset)
+        self.graph.link_anchor(intent, asset)  # idempotent
+
+        self.assertEqual(
+            [a["id"] for a in self.graph.assets_for_node(intent)], [asset]
+        )
+        self.assertEqual(
+            {n["id"] for n in self.graph.nodes_for_asset(asset)},
+            {intent, finding},
+        )
+        coverage = {row["asset_id"]: row for row in self.graph.coverage("exp-1")}
+        self.assertEqual(coverage[asset]["intents"], 1)
+        self.assertEqual(coverage[asset]["findings"], 1)
+        self.assertTrue(coverage[asset]["tested"])
+
+    def test_untested_asset_shows_in_coverage(self) -> None:
+        asset = self.graph.add_asset(
+            "exp-1", "endpoint", "https://example.com/login"
+        )
+        coverage = {row["asset_id"]: row for row in self.graph.coverage("exp-1")}
+        self.assertFalse(coverage[asset]["tested"])
+        self.assertEqual(coverage[asset]["intents"], 0)
+
+    def test_anchor_relation_filter(self) -> None:
+        asset = self.graph.add_asset("exp-1", "tool", "http")
+        intent = self.graph.add_node("exp-1", "intent", "probe")
+        self.graph.link_anchor(intent, asset, relation="uses")
+        self.assertEqual(
+            [a["id"] for a in self.graph.assets_for_node(intent, "uses")],
+            [asset],
+        )
+        self.assertEqual(self.graph.assets_for_node(intent, "tested"), [])
+        coverage = {row["asset_id"]: row for row in self.graph.coverage("exp-1")}
+        self.assertFalse(coverage[asset]["tested"])
+
+    def test_unknown_anchor_relation_is_rejected(self) -> None:
+        asset = self.graph.add_asset("exp-1", "tool", "http")
+        intent = self.graph.add_node("exp-1", "intent", "probe")
+        with self.assertRaises(ValueError):
+            self.graph.link_anchor(intent, asset, relation="nonsense")
+
+    def test_cascade_delete_removes_assets_and_anchors(self) -> None:
+        asset = self.graph.add_asset(
+            "exp-1", "endpoint", "https://example.com/chat"
+        )
+        node = self.graph.add_node("exp-1", "intent", "probe")
+        self.graph.link_anchor(node, asset)
+        self.graph.conn.execute(
+            "DELETE FROM explorations WHERE id = ?", ("exp-1",)
+        )
+        self.graph.conn.commit()
+        self.assertEqual(self.graph.assets("exp-1"), [])
+        count = self.graph.conn.execute(
+            "SELECT COUNT(*) FROM anchors"
+        ).fetchone()[0]
+        self.assertEqual(count, 0)
+
 
 class RecordTests(unittest.TestCase):
     def test_record_run_builds_the_whole_story(self) -> None:

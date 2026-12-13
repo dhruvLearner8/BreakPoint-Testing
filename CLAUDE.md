@@ -56,7 +56,10 @@ All links are claude.ai artifacts Dhruv can open.
 | `swarm/target.py` | `ChatTarget`: HTTP client for the target chat endpoint; every request goes through the Safety Officer. |
 | `swarm/agents.py` | `Scout`, `Attacker` base class, `InjectionAttacker`, `LeakHunter`, `ToolAbuser`, `Judge`. |
 | `swarm/report.py` | Grade (A to F, score/100), severity, OWASP LLM Top 10 mapping, fixes. Outputs HTML, Markdown, JSON. |
-| `swarm/graph.py` | `ExplorationGraph`: SQLite store of the engagement (M1). |
+| `swarm/graph.py` | `ExplorationGraph`: SQLite store of the engagement (M1), plus assets, anchors, and coverage. |
+| `swarm/schema.py` | Typed node, edge, asset, intent, and message contracts. |
+| `AGENTIC_SCHEMA.md` | Node, edge, asset, anchor, and message schema; lifecycle; planner/worker loops. |
+| `ARTEX_RESEARCH.md` | How ARTEX works and what to borrow. |
 | `swarm/record.py` | `record_run`: replays a finished rule-based run into the graph. |
 | `swarm/test_graph.py` | 11 unit tests for the graph (all pass). |
 | `dump_graph.py` | Reprints findings from `graph.db` alone. |
@@ -87,6 +90,14 @@ All links are claude.ai artifacts Dhruv can open.
 - Payload per node is free-form JSON, so attack content can change without schema changes.
 - `frontier(exp_id)` returns open intents: this is what the M3 planner will read.
 - Today the graph is filled **after** the run by `record.py`; attackers do not read it yet.
+
+### Asset graph and anchors (done 2026-12-12)
+
+- Assets are separate from exploration nodes: `domain`, `subdomain`, `ip`, `service`, `app`, `endpoint`, `tool`, `data_store`, `identity`.
+- Assets are unique per exploration, kind, and key, so re-observing an endpoint updates it instead of duplicating it.
+- `anchors` link a node to an asset with a relation: `tested`, `uses`, `evidence`, `owns`, `reaches`.
+- `coverage(exp_id)` returns each asset with its intent count, finding count, and tested yes/no.
+- The full node, edge, asset, and message schema is in `AGENTIC_SCHEMA.md`. Typed contracts are in `swarm/schema.py`.
 
 ### How to run
 
