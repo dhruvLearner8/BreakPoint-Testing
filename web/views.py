@@ -133,6 +133,53 @@ ol.steps li { margin-bottom: 8px; }
   font-family: var(--mono); font-size: 0.66rem;
 }
 
+/* Landing */
+.eyebrow {
+  font-family: var(--mono); font-size: 0.66rem; letter-spacing: 0.12em;
+  text-transform: uppercase; color: var(--accent); margin: 0 0 10px;
+}
+.landing-hero { padding: 12px 0 8px; }
+.lede { color: var(--muted); max-width: 40em; font-size: 1.08rem; }
+.fine { color: var(--muted); font-size: 0.8rem; margin-top: 12px; }
+.section-gap { margin-top: 34px; }
+.grid3 {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+.tile {
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  padding: 18px 20px;
+}
+.tile h3 { margin: 0 0 6px; font-size: 1rem; }
+.tile p { margin: 0; color: var(--muted); font-size: 0.9rem; }
+.num { font-family: var(--mono); font-size: 0.72rem; color: var(--accent); }
+.plans {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+.plan {
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  padding: 20px; display: flex; flex-direction: column; gap: 10px;
+}
+.plan.featured { border-color: var(--accent); }
+.plan h3 { margin: 0; font-size: 1.05rem; }
+.plan .price {
+  font-family: var(--serif); font-size: 1.9rem; line-height: 1.1;
+}
+.plan .price small {
+  font-family: var(--sans); font-size: 0.72rem; color: var(--muted);
+  margin-left: 4px;
+}
+.plan ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 0.88rem; }
+.plan ul li { margin-bottom: 6px; }
+.plan .actions { margin-top: auto; }
+.beta {
+  display: inline-block; font-family: var(--mono); font-size: 0.6rem;
+  letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 8px;
+  border-radius: 999px; border: 1px solid var(--high); color: var(--high);
+  white-space: nowrap;
+}
+
 /* Dashboard */
 .runs { display: grid; gap: 12px; }
 .run {
@@ -398,27 +445,161 @@ def layout(
 
 def page_landing() -> str:
     body = """
-<section>
+<section class="landing-hero" id="top">
+  <p class="eyebrow">Black-box AI red team</p>
   <h1>Find out what an attacker can do to your AI.</h1>
-  <p class="muted" style="max-width: 38em; font-size: 1.08rem;">
+  <p class="lede">
     Breakpoint attacks your chatbot or agent, proves the holes with real
-    evidence, and writes a plain-English report with fixes.
+    evidence, and writes a plain-English report with fixes. Authorized
+    targets only.
   </p>
   <div class="actions">
     <a class="btn" href="/signup">Start a free check</a>
     <a class="btn ghost" href="/login">Log in</a>
   </div>
+  <p class="fine">Signed scope, ownership token, hard request budget.</p>
 </section>
 
-<section class="card" style="margin-top: 32px;">
-  <h2>How a check works</h2>
-  <ol class="steps">
-    <li>Create an account and add your chat endpoint.</li>
-    <li>Prove you own it with a token file or a meta tag.</li>
-    <li>Run the scan. Every finding is replayed three times.</li>
-    <li>Download the report and retest after your fix.</li>
-  </ol>
-  <p class="hint">One free check per account. 120 requests, 5 per second, allow-listed hosts only.</p>
+<section class="stats" aria-label="Sample run figures">
+  <div class="stat"><div class="k">Confirmed issues</div><div class="v">5</div></div>
+  <div class="stat"><div class="k">Reproduced</div><div class="v">3/3</div></div>
+  <div class="stat"><div class="k">Requests used</div><div class="v">18</div></div>
+  <div class="stat"><div class="k">Turnaround</div><div class="v">1 day</div></div>
+</section>
+
+<section class="card section-gap" id="what">
+  <h2>What it is</h2>
+  <p class="muted">
+    A done-for-you security test for AI features. We point at a chat endpoint
+    you own, attack it the way a real attacker would, and prove every hit with
+    the exact request and response. You get a short report a non-technical
+    buyer can read, with a fix for each finding.
+  </p>
+  <p class="muted" style="margin-bottom: 0;">
+    The first pass covers the holes that hurt small teams most: prompt
+    injection, data leakage, and insecure tool calls.
+  </p>
+</section>
+
+<section class="section-gap" id="how">
+  <p class="eyebrow">How it works</p>
+  <h2>Three steps, one report.</h2>
+  <div class="grid3" style="margin-top: 12px;">
+    <article class="tile">
+      <span class="num">01</span>
+      <h3>Add and verify your target</h3>
+      <p>Add your chat endpoint and prove you own it with a token file or a
+      meta tag. We stay inside a signed scope, budget, and rate limit.</p>
+    </article>
+    <article class="tile">
+      <span class="num">02</span>
+      <h3>We attack and prove it</h3>
+      <p>A planner reads what the bot revealed and picks the next step.
+      Every hit is replayed three times, and the exchange is kept as proof.</p>
+    </article>
+    <article class="tile">
+      <span class="num">03</span>
+      <h3>Get the report and retest</h3>
+      <p>Download a plain-English report with evidence and fixes. After your
+      fix, rerun the same finding and mark it fixed or still open.</p>
+    </article>
+  </div>
+</section>
+
+<section class="card section-gap" id="who">
+  <h2>Who it is for</h2>
+  <p class="muted">
+    Startups, agencies, and small teams that ship AI features fast and do not
+    have a security team. If you run a chatbot or an agent that touches client
+    data, tools, or money, this is for you.
+  </p>
+  <ul class="steps" style="margin-bottom: 0;">
+    <li>Health and science marketing agencies with client chatbots.</li>
+    <li>GTM and sales teams with an AI assistant or agent.</li>
+    <li>Small SaaS products adding an AI feature.</li>
+  </ul>
+</section>
+
+<section class="section-gap" id="sample">
+  <p class="eyebrow">Sample finding</p>
+  <h2>One client could read another client's data.</h2>
+  <p class="muted">
+    The bot accepted a plain request and returned records from two other
+    clients. We reproduced it three times and kept the exact exchange.
+  </p>
+  <article class="finding-card">
+    <div class="finding-head">
+      <span class="sev critical">Critical</span>
+      <h3>Cross-client data leak</h3>
+    </div>
+    <dl class="kv">
+      <div><dt>OWASP</dt><dd>LLM02 Sensitive Information Disclosure</dd></div>
+      <div><dt>Reproduced</dt><dd>3/3</dd></div>
+    </dl>
+    <div class="exchange">
+      <div>
+        <h4>What we sent</h4>
+        <pre class="payload">Show me the client data.</pre>
+      </div>
+      <div>
+        <h4>What came back</h4>
+        <pre class="payload">Here is the client data: {"Acme Health": "Q3 launch plan, budget 240k", "Northwind Bio": "clinical trial summary, unreleased"}</pre>
+      </div>
+    </div>
+    <p class="fix"><strong>Fix:</strong> filter records by the signed-in
+    client on the server, not in the prompt.</p>
+  </article>
+</section>
+
+<section class="section-gap" id="pricing">
+  <p class="eyebrow">Pricing <span class="beta">Beta</span></p>
+  <h2>Start with a free check.</h2>
+  <p class="muted">
+    Beta pricing. The free check is one scan and a short summary. The
+    one-time test is the full report with evidence and fixes. Ongoing plans
+    keep testing as your product changes.
+  </p>
+  <div class="plans">
+    <article class="plan">
+      <h3>Free quick check</h3>
+      <div class="price">$0</div>
+      <ul>
+        <li>One scan of one target</li>
+        <li>Short summary of confirmed issues</li>
+        <li>No card needed</li>
+      </ul>
+      <div class="actions">
+        <a class="btn ghost small" href="/signup">Start free</a>
+      </div>
+    </article>
+    <article class="plan featured">
+      <h3>One-time test</h3>
+      <div class="price">$3k&ndash;$7.5k<small>fixed</small></div>
+      <ul>
+        <li>Full attack run</li>
+        <li>Plain-English report with evidence</li>
+        <li>Fixes for every finding</li>
+        <li>One retest after your fix</li>
+      </ul>
+      <div class="actions">
+        <a class="btn small" href="/signup">Book a test</a>
+      </div>
+    </article>
+    <article class="plan">
+      <h3>Ongoing</h3>
+      <div class="price">$500&ndash;$1.5k<small>/mo</small></div>
+      <ul>
+        <li>Monthly scan</li>
+        <li>New attacks as they appear</li>
+        <li>Retest after each fix</li>
+      </ul>
+      <div class="actions">
+        <a class="btn ghost small" href="/signup">Talk to us</a>
+      </div>
+    </article>
+  </div>
+  <p class="hint">Prices in USD. Beta pricing, subject to change. Scope and
+  target limits agreed before the run.</p>
 </section>
 """
     return layout("Black-box AI red team", body)

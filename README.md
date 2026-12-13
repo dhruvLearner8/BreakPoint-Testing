@@ -88,6 +88,8 @@ python3 -m web.app --allow-private
 
 Sign up, add a chat endpoint, prove ownership with a token file or a meta tag, run a scan, and open the report.
 
+`/` is a public landing page with the product story and pricing.
+
 The dashboard is at `/dashboard` and `/dashboard/<run_id>`: runs, the graph, findings with evidence, coverage, and the report link.
 
 Each run page has a conversation thread and pending approvals. Approve or deny a step with a note.
@@ -205,6 +207,15 @@ One run is one exploration. Nodes: goal, intent, fact, finding, evidence, verdic
 
 `swarm/support_agents.py` adds QA, formatter, thinker, and clarification roles. Bad model output falls back to a safe default.
 
+## Attack range
+
+`swarm/attack_range.py` is a local mock agent with tools and a data store. It has 4 scenarios: indirect injection, tool abuse, data leak, and prompt injection. `replay(name, payload)` runs one payload against a fresh store and returns the steps, tool calls, and proof-based detection.
+
+```bash
+python3 -m swarm.attack_range --list
+python3 -m swarm.attack_range --replay indirect-injection
+```
+
 ## Tests
 
 ```bash
@@ -240,6 +251,7 @@ python3 -m unittest discover -s tests -t .
 | `swarm/browser_capture.py` | Receiver for the extension's JSONL captures. |
 | `swarm/skill_library.py` | 45 skills with search, get, add, and a CLI. |
 | `swarm/support_agents.py` | QA, formatter, thinker, and clarification roles. |
+| `swarm/attack_range.py` | Local attack range: mock agent, 4 scenarios, replay CLI. |
 | `swarm/pdf.py` | HTML report to PDF via headless Chrome. |
 | `swarm/runner.py` | Per-task container runner with a per-task log. |
 | `swarm/egress.py` | Egress allowlist policy and HTTP proxy. |
