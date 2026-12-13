@@ -256,14 +256,14 @@ class GraphTests(unittest.TestCase):
         second = self.graph.record_trace(
             "exp-1",
             "tool export call",
-            {"records": 42},
+            {"records": "zz-unique-4242"},
             worker="worker-2",
         )
 
         by_summary = self.graph.search_traces("exp-1", "canary")
         self.assertEqual([node["id"] for node in by_summary], [first])
 
-        by_payload = self.graph.search_traces("exp-1", "42")
+        by_payload = self.graph.search_traces("exp-1", "zz-unique-4242")
         self.assertEqual([node["id"] for node in by_payload], [second])
 
         by_worker = self.graph.search_traces("exp-1", "worker-1")

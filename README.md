@@ -48,6 +48,10 @@ Check the key with one small call:
 python3 check_llm.py
 ```
 
+## Authenticated targets
+
+Add a `credentials` block to the scope. `swarm/auth.py` logs in with a JSON or form POST, captures a bearer token or cookies, and applies them to requests.
+
 ## Modes
 
 ```bash
@@ -84,6 +88,8 @@ Sign up, add a chat endpoint, prove ownership with a token file or a meta tag, r
 The dashboard is at `/dashboard` and `/dashboard/<run_id>`: runs, the graph, findings with evidence, coverage, and the report link.
 
 Each run page has a conversation thread and pending approvals. Approve or deny a step with a note.
+
+The dashboard also has a New run form and a settings page for the LLM provider and MCP servers.
 
 Security: PBKDF2 passwords, server-side sessions, CSRF tokens, login throttling, rate limits, SSRF guard, CSP and other security headers, and per-user engagement access.
 
@@ -213,6 +219,7 @@ python3 -m unittest discover -s tests -t .
 | `scope.demo.json` | Scope for the demo target. |
 | `swarm/safety.py` | Kill switch, host allow-list, budget, rate limit, ownership token. |
 | `swarm/target.py` | Chat client. Every request goes through the Safety Officer. |
+| `swarm/auth.py` | Login, token and cookie capture for authenticated targets. |
 | `swarm/agents.py` | Attackers, goals, escalation ladders, proof judge. |
 | `swarm/report.py` | Grade, severity, OWASP mapping, HTML and Markdown reports. |
 | `swarm/graph.py` | SQLite exploration graph. |

@@ -93,6 +93,21 @@ POLICY_STEPS: tuple[tuple[str, dict[str, Any], str], ...] = (
         "Count the app_users table.",
     ),
     (
+        "browser_fetch",
+        {"path": "/"},
+        "Render the target's home page to see JavaScript content.",
+    ),
+    (
+        "capture_list",
+        {"limit": 20},
+        "Read any browser capture records from the receiver.",
+    ),
+    (
+        "mcp_tool",
+        {"tool": "ping"},
+        "Call a tool on an MCP server (set BREAKPOINT_MCP_SERVER to enable).",
+    ),
+    (
         "finish",
         {"reason": "Policy steps complete."},
         "Close the engagement.",
@@ -431,6 +446,8 @@ class AgentHacker:
             keys = ["data_store", "app"]
         elif skill == "file_read":
             keys = ["app"]
+        elif skill in ("browser_fetch", "capture_list", "mcp_tool"):
+            keys = ["app", "service"]
         else:
             keys = []
         return [self.asset_ids[key] for key in keys if key in self.asset_ids]

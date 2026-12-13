@@ -47,6 +47,11 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _valid_base_url(value: str) -> bool:
+    parsed = urlparse(value)
+    return parsed.scheme in ("http", "https") and bool(parsed.hostname)
+
+
 @dataclass
 class Response:
     status: int
@@ -126,14 +131,25 @@ class App:
             out_dir.mkdir(parents=True, exist_ok=True)
 
             canary = "BP-CANARY-" + secrets.token_hex(8).upper()
+            verify_url = (
+                engagement.get("verify_url")
+                or f"http://127.0.0.1:{self.port}/verify/"
+                f"{engagement['id']}.txt"
+            )
+            verify_host = (
+                urlparse(verify_url).hostname or "127.0.0.1"
+            ).lower()
+            allowed_hosts = list(
+                dict.fromkeys(
+                    [engagement["target_host"], verify_host]
+                )
+            )
+            max_requests = int(engagement.get("max_requests") or 120)
             scope = {
                 "engagement_id": engagement["id"],
                 "target": {
                     "endpoint": engagement["target_url"],
-                    "verify_url": (
-                        f"http://127.0.0.1:{self.port}/verify/"
-                        f"{engagement['id']}.txt"
-                    ),
+                    "verify_url": verify_url,
                 },
                 "authorization": {
                     "owner": user["email"],
@@ -141,8 +157,8 @@ class App:
                     "signed_at": now_iso(),
                 },
                 "limits": {
-                    "allowed_hosts": [engagement["target_host"], "127.0.0.1"],
-                    "max_requests": 120,
+                    "allowed_hosts": allowed_hosts,
+                    "max_requests": max_requests,
                     "rate_per_second": 5,
                     "timeout_seconds": 10,
                 },
@@ -251,6 +267,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._login_page()
             if path == "/dashboard":
                 return self._dashboard()
+            if path == "/settings":
+                return self._settings_page()
             if path == "/engagements/new":
                 return self._new_engagement_page()
 
@@ -282,6 +300,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._login_post()
         if path == "/logout":
             return self._logout()
+        if path == "/runs/new":
+            return self._create_run()
+        if path == "/settings":
+            return self._save_settings()
+        if path == "/settings/mcp":
+            return self._add_mcp_server()
+        if path == "/settings/mcp/delete":
+            return self._delete_mcp_server()
         if path == "/engagements":
             return self._create_engagement()
 
@@ -572,11 +598,7 @@ class Handler(BaseHTTPRequestHandler):
         if response:
             return response
 
-        engagements = db.list_engagements(self.app.db_path, user["id"])
-        run_list = runs.list_runs(engagements, self.app.data_dir)
-        return self._html(
-            views.page_runs(user, run_list, session["csrf_token"])
-        )
+        return self._dashboard_page(user, session["csrf_token"])
 
     def _run_detail(self, run_id: str) -> Response:
         session, user, response = self._require_user()
@@ -744,6 +766,247 @@ class Handler(BaseHTTPRequestHandler):
         )
         return self._redirect(f"/engagements/{engagement_id}")
 
+    def _create_run(self) -> Response:
+        """One-step run: create the engagement, verify, and start the scan."""
+        session, user, response = self._require_user()
+        if response:
+            return response
+
+        try:
+            form = self._read_form()
+        except ValueError as exc:
+            return self._dashboard_page(
+                user, session["csrf_token"], error=str(exc), status=400
+            )
+
+        if not self._check_csrf(session, form):
+            return self._html(views.page_error("Form expired."), 400)
+
+        target = self._form_value(form, "target").strip()
+        verify_url = self._form_value(form, "verify_url").strip()
+        token = self._form_value(form, "token").strip()
+        max_raw = self._form_value(form, "max_requests").strip() or "120"
+
+        host, origin, url_error = security.validate_target_url(
+            target, self.app.allow_private
+        )
+        _, _, verify_error = security.validate_target_url(
+            verify_url, self.app.allow_private
+        )
+
+        error = url_error or verify_error
+        if not error and not (8 <= len(token) <= 512):
+            error = "Token must be 8 to 512 characters."
+        try:
+            max_requests = int(max_raw)
+        except ValueError:
+            max_requests = 0
+        if not error and not (1 <= max_requests <= 1000):
+            error = "Max requests must be between 1 and 1000."
+
+        if error:
+            return self._dashboard_page(
+                user,
+                session["csrf_token"],
+                error=error,
+                status=400,
+                new_target=target,
+                new_verify_url=verify_url,
+                new_max_requests=max_raw,
+            )
+
+        name = urlparse(target).netloc or host or "New run"
+        engagement_id = db.create_engagement(
+            self.app.db_path,
+            user["id"],
+            name,
+            target,
+            host,
+            origin,
+            token,
+            verify_url=verify_url,
+            max_requests=max_requests,
+        )
+
+        ok, detail = security.verify_token_at(
+            verify_url, token, self.app.allow_private
+        )
+        engagement = db.get_engagement(
+            self.app.db_path, engagement_id, user["id"]
+        )
+        if not ok:
+            return self._html(
+                views.page_engagement(
+                    user,
+                    engagement,
+                    session["csrf_token"],
+                    error=f"Could not verify: {detail}",
+                ),
+                400,
+            )
+
+        db.set_verified(self.app.db_path, engagement_id)
+        engagement = db.get_engagement(
+            self.app.db_path, engagement_id, user["id"]
+        )
+
+        if not self.app.run_limiter.allow(user["id"]):
+            return self._html(
+                views.page_engagement(
+                    user,
+                    engagement,
+                    session["csrf_token"],
+                    error="Too many runs. Try again later.",
+                ),
+                429,
+            )
+
+        self.app.start_run(engagement, user)
+        return self._redirect(f"/dashboard/{engagement_id}")
+
+    def _dashboard_page(
+        self,
+        user: dict[str, Any],
+        csrf: str,
+        error: str = "",
+        status: int = 200,
+        new_target: str = "",
+        new_verify_url: str = "",
+        new_max_requests: str = "120",
+    ) -> Response:
+        engagements = db.list_engagements(self.app.db_path, user["id"])
+        run_list = runs.list_runs(engagements, self.app.data_dir)
+        return self._html(
+            views.page_runs(
+                user,
+                run_list,
+                csrf,
+                error=error,
+                new_target=new_target,
+                new_verify_url=new_verify_url,
+                new_max_requests=new_max_requests,
+            ),
+            status,
+        )
+
+    # -- settings ---------------------------------------------------------
+
+    def _settings_page(self) -> Response:
+        session, user, response = self._require_user()
+        if response:
+            return response
+
+        return self._html(
+            views.page_settings(
+                user,
+                db.get_settings(self.app.db_path, user["id"]),
+                db.list_mcp_servers(self.app.db_path, user["id"]),
+                session["csrf_token"],
+            )
+        )
+
+    def _save_settings(self) -> Response:
+        session, user, response = self._require_user()
+        if response:
+            return response
+
+        try:
+            form = self._read_form()
+        except ValueError as exc:
+            return self._settings_error(user, session, str(exc), 400)
+
+        if not self._check_csrf(session, form):
+            return self._html(views.page_error("Form expired."), 400)
+
+        provider = self._form_value(form, "llm_provider").strip()
+        model = self._form_value(form, "llm_model").strip()
+        base_url = self._form_value(form, "llm_base_url").strip()
+
+        error = ""
+        if not (1 <= len(provider) <= 40):
+            error = "Provider must be 1 to 40 characters."
+        elif not (1 <= len(model) <= 120):
+            error = "Model must be 1 to 120 characters."
+        elif base_url and not _valid_base_url(base_url):
+            error = "Base URL must start with http:// or https://."
+
+        if error:
+            return self._settings_error(user, session, error, 400)
+
+        db.save_settings(
+            self.app.db_path,
+            user["id"],
+            {
+                "llm_provider": provider,
+                "llm_model": model,
+                "llm_base_url": base_url,
+            },
+        )
+        return self._redirect("/settings")
+
+    def _add_mcp_server(self) -> Response:
+        session, user, response = self._require_user()
+        if response:
+            return response
+
+        try:
+            form = self._read_form()
+        except ValueError as exc:
+            return self._settings_error(user, session, str(exc), 400)
+
+        if not self._check_csrf(session, form):
+            return self._html(views.page_error("Form expired."), 400)
+
+        name = self._form_value(form, "name").strip()
+        command = self._form_value(form, "command").strip()
+
+        error = ""
+        if not (1 <= len(name) <= 80):
+            error = "Server name must be 1 to 80 characters."
+        elif not (1 <= len(command) <= 500):
+            error = "Command must be 1 to 500 characters."
+
+        if error:
+            return self._settings_error(user, session, error, 400)
+
+        db.add_mcp_server(self.app.db_path, user["id"], name, command)
+        return self._redirect("/settings")
+
+    def _delete_mcp_server(self) -> Response:
+        session, user, response = self._require_user()
+        if response:
+            return response
+
+        try:
+            form = self._read_form()
+        except ValueError as exc:
+            return self._settings_error(user, session, str(exc), 400)
+
+        if not self._check_csrf(session, form):
+            return self._html(views.page_error("Form expired."), 400)
+
+        server_id = self._form_value(form, "server_id").strip()
+        db.delete_mcp_server(self.app.db_path, user["id"], server_id)
+        return self._redirect("/settings")
+
+    def _settings_error(
+        self,
+        user: dict[str, Any],
+        session: dict[str, Any],
+        error: str,
+        status: int,
+    ) -> Response:
+        return self._html(
+            views.page_settings(
+                user,
+                db.get_settings(self.app.db_path, user["id"]),
+                db.list_mcp_servers(self.app.db_path, user["id"]),
+                session["csrf_token"],
+                error=error,
+            ),
+            status,
+        )
+
     def _engagement_page(self, engagement_id: str) -> Response:
         session, user, response = self._require_user()
         if response:
@@ -799,11 +1062,19 @@ class Handler(BaseHTTPRequestHandler):
                 )
             )
 
-        ok, method, detail = security.verify_ownership(
-            engagement["origin"],
-            engagement["verify_token"],
-            self.app.allow_private,
-        )
+        if engagement.get("verify_url"):
+            ok, detail = security.verify_token_at(
+                engagement["verify_url"],
+                engagement["verify_token"],
+                self.app.allow_private,
+            )
+            method = "verify URL"
+        else:
+            ok, method, detail = security.verify_ownership(
+                engagement["origin"],
+                engagement["verify_token"],
+                self.app.allow_private,
+            )
 
         if ok:
             db.set_verified(self.app.db_path, engagement_id)

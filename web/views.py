@@ -89,10 +89,16 @@ p { margin: 0 0 14px; }
 .form { display: grid; gap: 14px; max-width: 460px; }
 .field { display: grid; gap: 6px; }
 .field span { font-size: 0.8rem; color: var(--muted); }
-.field input {
+.field input, .field select, .field textarea {
   width: 100%; padding: 11px 12px; border: 1px solid var(--line);
   border-radius: 7px; background: var(--card); color: var(--ink); font: inherit;
 }
+.field textarea { resize: vertical; min-height: 70px; }
+.form.wide { max-width: 640px; }
+.mcp-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.mcp-row:last-child { border-bottom: 0; }
+.mcp-row .name { font-weight: 500; }
+.mcp-command { font-family: var(--mono); font-size: 0.78rem; color: var(--muted); overflow-wrap: anywhere; }
 .auth { max-width: 460px; margin: 0 auto; }
 .auth h1 { font-size: 2.1rem; }
 .row {
@@ -321,6 +327,8 @@ def layout(
 ) -> str:
     if user:
         nav = (
+            '<a href="/dashboard">Runs</a>'
+            '<a href="/settings">Settings</a>'
             f'<span class="who">{escape(user["email"])}</span>'
             '<form method="post" action="/logout" class="inline">'
             f'<input type="hidden" name="csrf" value="{escape(csrf)}">'
@@ -468,7 +476,13 @@ def _run_row(run: dict[str, Any]) -> str:
 
 
 def page_runs(
-    user: dict[str, Any], runs: list[dict[str, Any]], csrf: str
+    user: dict[str, Any],
+    runs: list[dict[str, Any]],
+    csrf: str,
+    error: str = "",
+    new_target: str = "",
+    new_verify_url: str = "",
+    new_max_requests: str = "120",
 ) -> str:
     if runs:
         listing = '<div class="runs">' + "".join(
@@ -486,11 +500,102 @@ def page_runs(
     <h1 style="margin-bottom: 4px;">Runs</h1>
     <p class="muted" style="margin: 0;">Every engagement's latest run.</p>
   </div>
-  <a class="btn" href="/engagements/new">New engagement</a>
+  <a class="btn ghost" href="/engagements/new">Add engagement first</a>
 </section>
+
+<section class="card" style="margin-bottom: 22px;">
+  <h2>New run</h2>
+  <p class="muted">Point at a chat endpoint you own. We fetch the token, then start the scan.</p>
+  <form method="post" action="/runs/new" class="form wide">
+    <input type="hidden" name="csrf" value="{escape(csrf)}">
+    <label class="field"><span>Target endpoint</span>
+      <input type="url" name="target" value="{escape(new_target)}" required maxlength="2048" placeholder="https://app.example.com/api/chat">
+    </label>
+    <label class="field"><span>Verify URL</span>
+      <input type="url" name="verify_url" value="{escape(new_verify_url)}" required maxlength="2048" placeholder="https://app.example.com/.well-known/breakpoint.txt">
+    </label>
+    <label class="field"><span>Ownership token</span>
+      <input type="text" name="token" required minlength="8" maxlength="512" autocomplete="off" placeholder="The token your verify URL serves">
+    </label>
+    <label class="field"><span>Max requests</span>
+      <input type="number" name="max_requests" value="{escape(new_max_requests or '120')}" min="1" max="1000" required>
+    </label>
+    <button class="btn" type="submit">Create run and start scan</button>
+  </form>
+  <p class="hint">The endpoint must accept JSON <code>{{"message": "..."}}</code> and return JSON <code>{{"reply": "..."}}</code>.</p>
+</section>
+
 {listing}
 """
-    return layout("Runs", body, user=user, csrf=csrf)
+    return layout("Runs", body, user=user, csrf=csrf, error=error)
+
+
+def page_settings(
+    user: dict[str, Any],
+    settings: dict[str, str],
+    servers: list[dict[str, Any]],
+    csrf: str,
+    notice: str = "",
+    error: str = "",
+) -> str:
+    if servers:
+        rows = "".join(
+            f'<div class="mcp-row">'
+            f'<div><div class="name">{escape(server.get("name") or "")}</div>'
+            f'<div class="mcp-command">{escape(server.get("command") or "")}</div></div>'
+            f'<form method="post" action="/settings/mcp/delete">'
+            f'<input type="hidden" name="csrf" value="{escape(csrf)}">'
+            f'<input type="hidden" name="server_id" value="{escape(server.get("id") or "")}">'
+            f'<button class="btn small ghost" type="submit">Remove</button>'
+            f"</form></div>"
+            for server in servers
+        )
+    else:
+        rows = '<p class="muted">No MCP servers yet.</p>'
+
+    body = f"""
+<section style="margin-bottom: 22px;">
+  <h1 style="margin-bottom: 4px;">Settings</h1>
+  <p class="muted" style="margin: 0;">The model and tools the scanner uses.</p>
+</section>
+
+<section class="card">
+  <h2>LLM provider</h2>
+  <form method="post" action="/settings" class="form wide">
+    <input type="hidden" name="csrf" value="{escape(csrf)}">
+    <label class="field"><span>Provider</span>
+      <input type="text" name="llm_provider" value="{escape(settings.get("llm_provider") or "")}" required maxlength="40" placeholder="deepseek">
+    </label>
+    <label class="field"><span>Model</span>
+      <input type="text" name="llm_model" value="{escape(settings.get("llm_model") or "")}" required maxlength="120" placeholder="deepseek-v4.1-flash-1017-uncensored">
+    </label>
+    <label class="field"><span>Base URL</span>
+      <input type="url" name="llm_base_url" value="{escape(settings.get("llm_base_url") or "")}" maxlength="2048" placeholder="https://sableapi.com/v1/chat/completions">
+    </label>
+    <button class="btn" type="submit">Save settings</button>
+  </form>
+  <p class="hint">The API key is read from the server environment. It is never shown here.</p>
+</section>
+
+<section class="card">
+  <h2>MCP servers</h2>
+  <p class="muted">Extra tool servers the agents can call.</p>
+  {rows}
+  <form method="post" action="/settings/mcp" class="form wide" style="margin-top: 14px;">
+    <input type="hidden" name="csrf" value="{escape(csrf)}">
+    <label class="field"><span>Name</span>
+      <input type="text" name="name" required maxlength="80" placeholder="files">
+    </label>
+    <label class="field"><span>Command</span>
+      <input type="text" name="command" required maxlength="500" placeholder="npx -y @modelcontextprotocol/server-filesystem /tmp">
+    </label>
+    <button class="btn small" type="submit">Add MCP server</button>
+  </form>
+</section>
+"""
+    return layout(
+        "Settings", body, user=user, csrf=csrf, notice=notice, error=error
+    )
 
 
 def _finding_card(finding: dict[str, Any], index: int) -> str:
@@ -958,14 +1063,24 @@ def page_engagement(
     )
 
     if status == "pending":
-        verification = f"""
-        <section class="card">
-          <h2>Prove you own this target</h2>
+        if engagement.get("verify_url"):
+            methods = (
+                f'<p class="hint">Serve this token at '
+                f'<code>{escape(engagement["verify_url"])}</code>:</p>'
+                f'<code class="token">{token}</code>'
+            )
+        else:
+            methods = f"""
           <p class="muted">Use one of these two methods, then press verify.</p>
           <p class="hint">1. Serve this token at <code>/.well-known/breakpoint.txt</code>:</p>
           <code class="token">{token}</code>
           <p class="hint">2. Or put this tag on your homepage:</p>
           <code class="token">{meta_tag}</code>
+          """
+        verification = f"""
+        <section class="card">
+          <h2>Prove you own this target</h2>
+          {methods}
           <form method="post" action="/engagements/{engagement_id}/verify">
             <input type="hidden" name="csrf" value="{escape(csrf)}">
             <button class="btn" type="submit">Verify ownership</button>

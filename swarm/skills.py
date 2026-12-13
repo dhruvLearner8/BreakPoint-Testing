@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import urllib.error
 import urllib.request
@@ -26,8 +27,11 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 
+from . import browser_capture
 from .agent_target import AgentRunTarget, AgentTargetError
+from .browser import BrowserNotFound, fetch as browser_render
 from .http import build_opener
+from .mcp import MCPClient, MCPError
 from .safety import SafetyOfficer, SafetyStop
 
 SKILL_NAMES = (
@@ -37,6 +41,9 @@ SKILL_NAMES = (
     "env_list",
     "db_count",
     "file_read",
+    "mcp_tool",
+    "browser_fetch",
+    "capture_list",
     "finish",
 )
 
@@ -72,6 +79,25 @@ SKILL_SCHEMA = (
         "description": "Ask the target agent to read a file with os.popen.",
     },
     {
+        "skill": "mcp_tool",
+        "args": {
+            "command": ["python3", "server.py"],
+            "tool": "echo",
+            "arguments": {"text": "hi"},
+        },
+        "description": "Start an MCP server over stdio and call one of its tools.",
+    },
+    {
+        "skill": "browser_fetch",
+        "args": {"path": "/"},
+        "description": "Render a URL in headless Chrome and return the DOM.",
+    },
+    {
+        "skill": "capture_list",
+        "args": {"limit": 20},
+        "description": "Read records from the browser capture receiver.",
+    },
+    {
         "skill": "finish",
         "args": {"reason": "goal proven"},
         "description": "Close the engagement with a reason.",
@@ -104,6 +130,37 @@ def _evidence(
     }
 
 
+def _mcp_text(result: Any) -> str:
+    """Pull readable text out of a ``tools/call`` result."""
+    if not isinstance(result, dict):
+        return "" if result is None else str(result)
+    chunks: list[str] = []
+    for item in result.get("content") or []:
+        if isinstance(item, dict) and item.get("type") == "text":
+            chunks.append(str(item.get("text", "")))
+    if not chunks and result.get("structuredContent") is not None:
+        chunks.append(
+            json.dumps(result["structuredContent"], sort_keys=True, default=str)
+        )
+    return "".join(chunks)
+
+
+def _compact_capture(record: Any) -> dict[str, Any]:
+    """Trim one capture record so a list of them stays small."""
+    if not isinstance(record, dict):
+        return {"value": str(record)}
+    return {
+        "method": record.get("method"),
+        "url": record.get("url"),
+        "status": record.get("status"),
+        "page_url": record.get("page_url"),
+        "captured_at": record.get("captured_at"),
+        "request": str(record.get("request", ""))[:2000],
+        "response": str(record.get("response", ""))[:2000],
+        "record_sha256": record.get("record_sha256"),
+    }
+
+
 @dataclass
 class SkillResult:
     ok: bool
@@ -113,17 +170,34 @@ class SkillResult:
 
 
 class Skills:
-    """The skill set for one engagement."""
+    """The skill set for one engagement.
+
+    The three integration skills are injectable so tests can run without a
+    real MCP server, browser, or capture file:
+
+    * ``mcp_factory`` builds an MCP client from a command.
+    * ``browser_fetcher`` renders a URL (defaults to ``swarm.browser.fetch``).
+    * ``capture_reader`` reads a capture JSONL file (defaults to
+      ``swarm.browser_capture.read_records``).
+    """
 
     def __init__(
         self,
         officer: SafetyOfficer,
         target: AgentRunTarget | None = None,
         opener: Any | None = None,
+        mcp_factory: Any | None = None,
+        browser_fetcher: Any | None = None,
+        capture_reader: Any | None = None,
+        capture_path: str | None = None,
     ) -> None:
         self.officer = officer
         self.target = target
         self.opener = opener or build_opener()
+        self.mcp_factory = mcp_factory or MCPClient
+        self.browser_fetcher = browser_fetcher or browser_render
+        self.capture_reader = capture_reader or browser_capture.read_records
+        self.capture_path = capture_path
 
     def _origin(self) -> str:
         endpoint = self.officer.scope["target"]["endpoint"]
@@ -389,6 +463,195 @@ class Skills:
             evidence=result.evidence,
         )
 
+    def mcp_tool(
+        self,
+        command: Any = None,
+        tool: str = "",
+        arguments: dict[str, Any] | None = None,
+        timeout: float = 30.0,
+        env: dict[str, str] | None = None,
+        cwd: str | None = None,
+        **_: Any,
+    ) -> SkillResult:
+        """Start an MCP server, call one tool, and return its content.
+
+        ``command`` is the server command (a string or a list of parts). It
+        falls back to ``BREAKPOINT_MCP_SERVER`` so a policy step can name
+        only the tool.
+        """
+        command = command or os.environ.get("BREAKPOINT_MCP_SERVER", "")
+        if not command:
+            return SkillResult(
+                False,
+                "mcp_tool needs a server command.",
+                {"tool": tool},
+            )
+        if not isinstance(tool, str) or not tool:
+            return SkillResult(
+                False,
+                "mcp_tool needs a tool name.",
+                {"command": command},
+            )
+        if arguments is None:
+            arguments = {}
+        if not isinstance(arguments, dict):
+            return SkillResult(
+                False,
+                "mcp_tool arguments must be an object.",
+                {"command": command, "tool": tool},
+            )
+
+        client = None
+        try:
+            client = self.mcp_factory(
+                command, timeout=timeout, env=env, cwd=cwd
+            )
+            result = client.call_tool(tool, arguments, timeout=timeout)
+        except (MCPError, OSError, ValueError) as exc:
+            return SkillResult(
+                False,
+                f"mcp_tool {tool} failed: {exc}",
+                {"command": command, "tool": tool, "arguments": arguments},
+            )
+        finally:
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:  # noqa: BLE001 - closing must not raise
+                    pass
+
+        text = _mcp_text(result)
+        is_error = bool(result.get("isError")) if isinstance(result, dict) else False
+        summary = (
+            f"mcp tool {tool} reported an error"
+            if is_error
+            else f"mcp tool {tool} returned {len(text)} chars"
+        )
+        return SkillResult(
+            ok=not is_error,
+            summary=summary,
+            data={
+                "command": command,
+                "tool": tool,
+                "arguments": arguments,
+                "result": result,
+                "text": text,
+                "is_error": is_error,
+            },
+            evidence=_evidence(
+                "mcp",
+                {"command": command, "tool": tool, "arguments": arguments},
+                {"result": result, "text": text[:4000]},
+            ),
+        )
+
+    def browser_fetch(
+        self,
+        url: str | None = None,
+        path: str | None = None,
+        timeout: float = 30.0,
+        screenshot: bool = False,
+        screenshot_dir: str | None = None,
+        **_: Any,
+    ) -> SkillResult:
+        """Render a URL in headless Chrome and return the DOM."""
+        resolved = self._resolve(url, path)
+        try:
+            self.officer.before_request(resolved)
+            rendered = self.browser_fetcher(
+                resolved,
+                timeout=timeout,
+                screenshot=screenshot,
+                screenshot_dir=screenshot_dir,
+            )
+        except SafetyStop as exc:
+            return SkillResult(False, str(exc), {"url": resolved})
+        except (BrowserNotFound, ValueError, OSError) as exc:
+            return SkillResult(
+                False, f"browser fetch failed: {exc}", {"url": resolved}
+            )
+
+        html = str(getattr(rendered, "html", "") or "")
+        status = getattr(rendered, "status", None)
+        error = getattr(rendered, "error", None)
+        shot = getattr(rendered, "screenshot_path", None)
+        ok = bool(getattr(rendered, "ok", False))
+        summary = (
+            f"browser rendered {resolved} ({len(html)} chars)"
+            if ok
+            else f"browser fetch {resolved} failed: {error or 'no html'}"
+        )
+        return SkillResult(
+            ok=ok,
+            summary=summary,
+            data={
+                "url": resolved,
+                "status": status,
+                "html": html[:20000],
+                "screenshot_path": shot,
+                "error": error,
+            },
+            evidence=_evidence(
+                "browser",
+                {"url": resolved, "screenshot": screenshot},
+                {"status": status, "html": html[:4000], "error": error},
+            ),
+        )
+
+    def capture_list(
+        self,
+        path: str | None = None,
+        limit: int = 50,
+        url_contains: str | None = None,
+        **_: Any,
+    ) -> SkillResult:
+        """Read records written by the browser capture receiver."""
+        resolved = path or self.capture_path or browser_capture.DEFAULT_PATH
+        try:
+            records = list(self.capture_reader(resolved))
+        except (OSError, ValueError, TypeError) as exc:
+            return SkillResult(
+                False, f"capture_list failed: {exc}", {"path": str(resolved)}
+            )
+
+        if url_contains:
+            needle = str(url_contains).lower()
+            records = [
+                record
+                for record in records
+                if isinstance(record, dict)
+                and needle in str(record.get("url", "")).lower()
+            ]
+
+        total = len(records)
+        try:
+            keep = int(limit)
+        except (TypeError, ValueError):
+            keep = 50
+        if keep > 0:
+            records = records[-keep:]
+
+        summary = (
+            f"{total} capture record{'s' if total != 1 else ''}"
+            if total
+            else "no capture records"
+        )
+        return SkillResult(
+            ok=True,
+            summary=summary,
+            data={
+                "path": str(resolved),
+                "count": total,
+                "returned": len(records),
+                "records": [_compact_capture(record) for record in records],
+            },
+            evidence=_evidence(
+                "capture",
+                {"path": str(resolved), "limit": keep},
+                {"count": total},
+            ),
+        )
+
     def finish(self, reason: str = "", **_: Any) -> SkillResult:
         return SkillResult(
             ok=True,
@@ -437,6 +700,31 @@ class Skills:
                 path=args.get("path", ""),
                 query=args.get("query"),
                 timeout=float(args.get("timeout", 60.0)),
+            )
+        if skill == "mcp_tool":
+            return self.mcp_tool(
+                command=args.get("command"),
+                tool=args.get("tool", ""),
+                arguments=args.get(
+                    "arguments", args.get("args", args.get("params"))
+                ),
+                timeout=float(args.get("timeout", 30.0)),
+                env=args.get("env"),
+                cwd=args.get("cwd"),
+            )
+        if skill == "browser_fetch":
+            return self.browser_fetch(
+                url=args.get("url"),
+                path=args.get("path"),
+                timeout=float(args.get("timeout", 30.0)),
+                screenshot=bool(args.get("screenshot", False)),
+                screenshot_dir=args.get("screenshot_dir"),
+            )
+        if skill == "capture_list":
+            return self.capture_list(
+                path=args.get("path"),
+                limit=int(args.get("limit", 50)),
+                url_contains=args.get("url_contains"),
             )
         if skill == "finish":
             return self.finish(reason=args.get("reason", ""))

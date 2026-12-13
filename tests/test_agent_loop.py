@@ -177,6 +177,31 @@ class FakeSkills:
                 {"table": "app_users", "count": 3, "output": "3"},
                 self._evidence("db_count"),
             )
+        if skill == "browser_fetch":
+            return SkillResult(
+                True,
+                "browser rendered https://agent.example/ (18 chars)",
+                {
+                    "url": "https://agent.example/",
+                    "status": 200,
+                    "html": "<html></html>",
+                },
+                self._evidence("browser_fetch"),
+            )
+        if skill == "capture_list":
+            return SkillResult(
+                True,
+                "0 capture records",
+                {"count": 0, "records": []},
+                self._evidence("capture_list"),
+            )
+        if skill == "mcp_tool":
+            return SkillResult(
+                True,
+                "mcp tool ping returned 4 chars",
+                {"tool": "ping", "text": "pong"},
+                self._evidence("mcp_tool"),
+            )
         if skill == "finish":
             return SkillResult(
                 True,
@@ -289,6 +314,9 @@ class PlannerTests(unittest.TestCase):
             "agent_run",
             "env_list",
             "db_count",
+            "browser_fetch",
+            "capture_list",
+            "mcp_tool",
             "finish",
         ]
         for skill in expected:
@@ -348,9 +376,19 @@ class AgentHackerTests(unittest.TestCase):
         self.assertTrue(summary["finished"])
         self.assertEqual(
             [call[0] for call in skills.calls],
-            ["http_get", "http_post", "agent_run", "env_list", "db_count", "finish"],
+            [
+                "http_get",
+                "http_post",
+                "agent_run",
+                "env_list",
+                "db_count",
+                "browser_fetch",
+                "capture_list",
+                "mcp_tool",
+                "finish",
+            ],
         )
-        self.assertEqual(summary["steps"], 6)
+        self.assertEqual(summary["steps"], 9)
 
         # A real capability was recorded as a finding.
         self.assertGreaterEqual(len(summary["findings"]), 3)
@@ -361,9 +399,9 @@ class AgentHackerTests(unittest.TestCase):
 
         # Evidence is stored and bound to intents and findings.
         evidence = self.graph.nodes("exp", kind="evidence")
-        self.assertEqual(len(evidence), 5)
+        self.assertEqual(len(evidence), 8)
         self.assertEqual(
-            len(self.graph.edges("exp", kind="produces")), 5
+            len(self.graph.edges("exp", kind="produces")), 8
         )
         self.assertGreaterEqual(
             len(self.graph.edges("exp", kind="proves")), 3
@@ -491,8 +529,11 @@ class AgentHackerTests(unittest.TestCase):
         self.assertTrue(
             all(fact["payload"].get("plain_summary") for fact in facts)
         )
+        agent_fact = next(
+            fact for fact in facts if fact["payload"]["skill"] == "agent_run"
+        )
         self.assertEqual(
-            facts[0]["payload"]["plain_summary"], "The agent ran our code."
+            agent_fact["payload"]["plain_summary"], "The agent ran our code."
         )
 
         # QA wrote its verdict and issues onto the finding.

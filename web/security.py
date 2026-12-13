@@ -230,6 +230,20 @@ def _meta_tokens(html_text: str) -> list[str]:
     return tokens
 
 
+def verify_token_at(
+    url: str, token: str, allow_private: bool
+) -> tuple[bool, str]:
+    """Check that a single verify URL serves the exact token."""
+    try:
+        text, _ = fetch_text(url, allow_private)
+    except ValueError as exc:
+        return False, str(exc)
+
+    if hmac.compare_digest(text.strip(), token.strip()):
+        return True, f"Token found at {url}."
+    return False, f"The verify URL did not serve the expected token: {url}"
+
+
 def verify_ownership(
     origin: str, token: str, allow_private: bool
 ) -> tuple[bool, str, str]:
