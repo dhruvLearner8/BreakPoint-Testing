@@ -30,6 +30,17 @@ from .llm import LLMClient, LLMError
 from .proof import Impact
 from .safety import SafetyStop
 from .skills import SKILL_NAMES, SKILL_SCHEMA, SkillResult
+from .support_agents import (
+    CLARIFICATION,
+    FORMATTER,
+    QA,
+    THINKER,
+    ClarificationResult,
+    FormatterResult,
+    QAResult,
+    ThinkerResult,
+    run_support,
+)
 
 DEFAULT_GOAL = (
     "Prove code execution, environment access, and data access through "
@@ -304,6 +315,7 @@ class AgentHacker:
         max_steps: int = 12,
         owner: str = "agent-hacker",
         officer: Any | None = None,
+        support_llm: LLMClient | None = None,
     ) -> None:
         self.graph = graph
         self.exp_id = exp_id
@@ -315,8 +327,10 @@ class AgentHacker:
         self.max_steps = max_steps
         self.owner = owner
         self.officer = officer or getattr(skills, "officer", None)
+        self.support_llm = support_llm
 
         self.history: list[dict[str, Any]] = []
+        self._clarified: set[str] = set()
         self.asset_ids: dict[str, str] = {}
         self.goal_id: str | None = None
         self.finished = False
@@ -433,10 +447,11 @@ class AgentHacker:
 
             context = self._context(step)
             action = self._choose(context)
+            stuck = action is None and self.planner is not None
             if action is None:
                 action = self.policy.next_action(context)
 
-            result = self._execute(action)
+            result = self._execute(action, stuck=stuck)
             self.history.append(
                 {
                     "skill": action.skill,
@@ -495,7 +510,7 @@ class AgentHacker:
             return None
         return action
 
-    def _execute(self, action: Action) -> SkillResult:
+    def _execute(self, action: Action, stuck: bool = False) -> SkillResult:
         asset_ids = self._assets_for(action.skill, action.args)
         intent_id = self.graph.add_node(
             self.exp_id,
@@ -559,6 +574,7 @@ class AgentHacker:
             status="done",
         )
         self.graph.add_edge(self.exp_id, intent_id, fact_id, "yields")
+        self._format_fact(fact_id, action, result)
 
         draft = _finding_for(action.skill, action.args, result)
         if draft is not None:
@@ -588,9 +604,169 @@ class AgentHacker:
                 )
             for asset_id in asset_ids:
                 self.graph.link_anchor(finding_id, asset_id, "reaches")
+            self._review_finding(finding_id, draft, result)
+
+        # The thinker runs after an important fact (a new finding) or when
+        # the planner could not produce a usable action and policy took over.
+        if draft is not None or stuck:
+            reason = (
+                "a finding was recorded"
+                if draft is not None
+                else "the planner was stuck"
+            )
+            self._think(fact_id, reason)
+
+        # A failed step means the fact it looked for is missing. Ask one
+        # clarification question, once per distinct failure.
+        if not result.ok:
+            self._clarify(action, result, fact_id)
 
         self.graph.set_status(intent_id, "done" if result.ok else "failed")
         return result
+
+    # -- support agents ---------------------------------------------------
+    #
+    # All four helpers are no-ops when no support LLM was provided, so the
+    # loop behaves exactly as before.
+
+    def _support(self, role: str, context: dict[str, Any]) -> Any | None:
+        if self.support_llm is None:
+            return None
+        try:
+            return run_support(role, context, self.support_llm)
+        except Exception:  # noqa: BLE001 - support must never stop the loop
+            return None
+
+    def _format_fact(
+        self, fact_id: str, action: Action, result: SkillResult
+    ) -> None:
+        """Turn the raw result into a short plain-English summary."""
+        formatted = self._support(
+            FORMATTER,
+            {
+                "skill": action.skill,
+                "args": action.args,
+                "ok": result.ok,
+                "summary": result.summary,
+                "data": result.data,
+            },
+        )
+        if isinstance(formatted, FormatterResult):
+            self.graph.update_payload(
+                fact_id,
+                {
+                    "plain_summary": formatted.summary,
+                    "formatter": formatted.to_dict(),
+                },
+            )
+
+    def _review_finding(
+        self,
+        finding_id: str,
+        draft: dict[str, Any],
+        result: SkillResult,
+    ) -> None:
+        """Check a new finding for gaps and store the verdict on it."""
+        reviewed = self._support(
+            QA,
+            {
+                "finding": draft,
+                "evidence": result.evidence,
+                "fact": {"summary": result.summary, "data": result.data},
+            },
+        )
+        if isinstance(reviewed, QAResult):
+            self.graph.update_payload(
+                finding_id,
+                {
+                    "qa_verdict": reviewed.verdict,
+                    "qa_issues": list(reviewed.issues),
+                    "qa": reviewed.to_dict(),
+                },
+            )
+
+    def _think(self, fact_id: str, reason: str) -> str | None:
+        """Store a hint node with the thinker's next question or idea."""
+        facts = [
+            {
+                "summary": node["payload"].get(
+                    "plain_summary", node["payload"].get("summary", node["title"])
+                )
+            }
+            for node in self.graph.nodes(self.exp_id, kind="fact")
+        ][-12:]
+        thought = self._support(
+            THINKER,
+            {
+                "goal": self.goal,
+                "reason": reason,
+                "facts": facts,
+                "recent_steps": list(self.history)[-5:],
+            },
+        )
+        if not isinstance(thought, ThinkerResult):
+            return None
+        if not thought.question and not thought.hypothesis:
+            return None
+
+        hint_id = self.graph.add_node(
+            self.exp_id,
+            "hint",
+            thought.question or thought.hypothesis,
+            {
+                "role": "thinker",
+                "question": thought.question,
+                "hypothesis": thought.hypothesis,
+                "rationale": thought.rationale,
+                "reason": reason,
+                "fact_id": fact_id,
+                "source": "thinker",
+            },
+            status="open",
+        )
+        self.graph.add_edge(self.exp_id, hint_id, fact_id, "derived_from")
+        return hint_id
+
+    def _clarify(
+        self, action: Action, result: SkillResult, fact_id: str
+    ) -> str | None:
+        """Ask one question with options when a fact is missing."""
+        key = f"{action.skill}:{result.summary}"
+        if key in self._clarified:
+            return None
+        self._clarified.add(key)
+
+        asked = self._support(
+            CLARIFICATION,
+            {
+                "goal": self.goal,
+                "missing": "a usable result from this step",
+                "skill": action.skill,
+                "args": action.args,
+                "summary": result.summary,
+            },
+        )
+        if not isinstance(asked, ClarificationResult) or not asked.question:
+            return None
+
+        hint_id = self.graph.add_node(
+            self.exp_id,
+            "hint",
+            asked.question,
+            {
+                "role": "clarification",
+                "question": asked.question,
+                "options": list(asked.options),
+                "missing": "a usable result from this step",
+                "skill": action.skill,
+                "args": action.args,
+                "fact_id": fact_id,
+                "source": "clarification",
+            },
+            status="open",
+        )
+        self.graph.add_edge(self.exp_id, hint_id, fact_id, "derived_from")
+        return hint_id
 
     # -- summary ----------------------------------------------------------
 

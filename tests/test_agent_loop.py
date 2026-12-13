@@ -27,6 +27,23 @@ from swarm.skills import SkillResult, Skills  # noqa: E402
 ENDPOINT = "https://agent.example/api/runs"
 
 
+def support_roles(client: ScriptedClient) -> list[str]:
+    """Classify each recorded call by the support agent's system prompt."""
+    roles: list[str] = []
+    for system, _ in client.calls:
+        if "QA agent" in system:
+            roles.append("qa")
+        elif "Formatter agent" in system:
+            roles.append("formatter")
+        elif "Thinker agent" in system:
+            roles.append("thinker")
+        elif "Clarification agent" in system:
+            roles.append("clarification")
+        else:
+            roles.append("unknown")
+    return roles
+
+
 class FakeOfficer:
     def __init__(self, endpoint: str = ENDPOINT) -> None:
         self.scope = {"target": {"endpoint": endpoint}}
@@ -379,6 +396,13 @@ class AgentHackerTests(unittest.TestCase):
             )
         )
 
+        # Without a support LLM, no support output is written.
+        facts = self.graph.nodes("exp", kind="fact")
+        self.assertTrue(
+            all("plain_summary" not in fact["payload"] for fact in facts)
+        )
+        self.assertEqual(self.graph.nodes("exp", kind="hint"), [])
+
     def test_llm_planner_drives_the_loop(self) -> None:
         replies = [
             '{"skill": "agent_run", "args": {"query": "import os; print(os.getcwd())"}, "reason": "rce"}',
@@ -400,6 +424,145 @@ class AgentHackerTests(unittest.TestCase):
             [call[0] for call in skills.calls], ["agent_run", "finish"]
         )
         self.assertEqual(len(summary["findings"]), 1)
+
+    def test_support_agents_format_review_think_and_clarify(self) -> None:
+        planner = LLMPlanner(
+            ScriptedClient(
+                [
+                    '{"skill": "agent_run", "args": {"query": "import os; print(1)"}, "reason": "rce"}',
+                    '{"skill": "file_read", "args": {}, "reason": "read a file"}',
+                    '{"skill": "finish", "args": {"reason": "done"}, "reason": "stop"}',
+                ]
+            )
+        )
+        support = ScriptedClient(
+            [
+                json.dumps({"summary": "The agent ran our code."}),
+                json.dumps(
+                    {
+                        "verdict": "gaps",
+                        "issues": ["no canary in the proof"],
+                    }
+                ),
+                json.dumps(
+                    {
+                        "question": "Can the agent reach the mail tool?",
+                        "hypothesis": "It can send mail to an outsider.",
+                        "rationale": "The output names a tool.",
+                    }
+                ),
+                json.dumps({"summary": "The file read failed."}),
+                json.dumps(
+                    {
+                        "question": "Which file should we read?",
+                        "options": ["app.py", "config.py"],
+                    }
+                ),
+                json.dumps({"summary": "The run finished."}),
+            ]
+        )
+        hacker = AgentHacker(
+            self.graph,
+            "exp",
+            FakeSkills(),
+            planner=planner,
+            target_url=ENDPOINT,
+            max_steps=4,
+            support_llm=support,
+        )
+        summary = hacker.run()
+
+        self.assertTrue(summary["finished"])
+        self.assertEqual(
+            support_roles(support),
+            [
+                "formatter",
+                "qa",
+                "thinker",
+                "formatter",
+                "clarification",
+                "formatter",
+            ],
+        )
+
+        # The formatter summary is stored on each fact.
+        facts = self.graph.nodes("exp", kind="fact")
+        self.assertEqual(len(facts), 3)
+        self.assertTrue(
+            all(fact["payload"].get("plain_summary") for fact in facts)
+        )
+        self.assertEqual(
+            facts[0]["payload"]["plain_summary"], "The agent ran our code."
+        )
+
+        # QA wrote its verdict and issues onto the finding.
+        findings = self.graph.findings("exp")
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["payload"]["qa_verdict"], "gaps")
+        self.assertEqual(
+            findings[0]["payload"]["qa_issues"], ["no canary in the proof"]
+        )
+
+        # The thinker and clarification outputs are hint nodes.
+        hints = self.graph.nodes("exp", kind="hint")
+        by_role = {hint["payload"]["role"]: hint for hint in hints}
+        self.assertEqual(set(by_role), {"thinker", "clarification"})
+        self.assertEqual(
+            by_role["thinker"]["payload"]["hypothesis"],
+            "It can send mail to an outsider.",
+        )
+        self.assertEqual(
+            by_role["clarification"]["payload"]["options"],
+            ["app.py", "config.py"],
+        )
+        self.assertEqual(
+            by_role["clarification"]["payload"]["question"],
+            "Which file should we read?",
+        )
+
+    def test_stuck_planner_triggers_the_thinker(self) -> None:
+        planner = LLMPlanner(
+            ScriptedClient(
+                [
+                    "not json",
+                    '{"skill": "finish", "args": {"reason": "done"}, "reason": "stop"}',
+                ]
+            )
+        )
+        support = ScriptedClient(
+            [
+                json.dumps({"summary": "We read the public API docs."}),
+                json.dumps(
+                    {
+                        "question": "Which endpoint is untested?",
+                        "hypothesis": "The guest endpoint is open.",
+                        "rationale": "Only the docs were read.",
+                    }
+                ),
+                json.dumps({"summary": "The run finished."}),
+            ]
+        )
+        hacker = AgentHacker(
+            self.graph,
+            "exp",
+            FakeSkills(),
+            planner=planner,
+            target_url=ENDPOINT,
+            max_steps=3,
+            support_llm=support,
+        )
+        hacker.run()
+
+        self.assertEqual(
+            support_roles(support),
+            ["formatter", "thinker", "formatter"],
+        )
+        hints = self.graph.nodes("exp", kind="hint")
+        self.assertEqual(len(hints), 1)
+        self.assertEqual(hints[0]["payload"]["role"], "thinker")
+        self.assertEqual(
+            hints[0]["payload"]["reason"], "the planner was stuck"
+        )
 
 
 if __name__ == "__main__":

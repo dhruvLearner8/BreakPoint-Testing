@@ -66,6 +66,12 @@ python3 run_test.py scope.demo.json --out reports --planner --llm deepseek
 
 The loop in `swarm/agent_loop.py` acts on a target's own agent API. It discovers the API, gets a guest token, creates a run, polls it, and records the execution result as evidence. Skills are in `swarm/skills.py`; the target adapter is `swarm/agent_target.py`. The design and the Arc Reactor policy are in `AGENTIC_HACKING.md`.
 
+```bash
+python3 run_agent.py scope.arc-reactor.json --out reports/arc-agent --llm policy --max-steps 6
+```
+
+It verifies ownership, runs the loop, prints the findings and coverage, and saves `graph.db`.
+
 ## Web app
 
 ```bash
@@ -201,6 +207,7 @@ python3 -m unittest discover -s tests -t .
 | Path | What it does |
 |---|---|
 | `run_test.py` | Entry point. Verify, scout, attack, confirm, report, record. |
+| `run_agent.py` | Autonomous loop CLI. Verify, discover, act, record, report. |
 | `retest.py` | Rerun past findings and classify them. |
 | `dump_graph.py` | Reprint an engagement from `graph.db`. |
 | `scope.demo.json` | Scope for the demo target. |
@@ -222,6 +229,9 @@ python3 -m unittest discover -s tests -t .
 | `swarm/browser_capture.py` | Receiver for the extension's JSONL captures. |
 | `swarm/skill_library.py` | 45 skills with search, get, add, and a CLI. |
 | `swarm/support_agents.py` | QA, formatter, thinker, and clarification roles. |
+| `swarm/pdf.py` | HTML report to PDF via headless Chrome. |
+| `swarm/runner.py` | Per-task container runner with a per-task log. |
+| `swarm/egress.py` | Egress allowlist policy and HTTP proxy. |
 | `extension/` | Chrome MV3 capture extension. |
 | `web/runs.py` | Read-only dashboard loaders. |
 | `swarm/evidence.py` | Evidence files with request and response hashes. |

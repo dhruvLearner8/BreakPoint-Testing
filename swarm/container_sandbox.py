@@ -159,8 +159,13 @@ def run(
     memory: str = "256m",
     cpus: str = "1",
     read_only: bool = True,
+    name: str | None = None,
 ) -> ContainerResult:
     """Run ``command`` in a disposable container and return the result.
+
+    ``name`` sets the container name. When omitted a random
+    ``breakpoint-sandbox-...`` name is used, so existing callers keep their
+    behaviour.
 
     Raises:
         NoRuntimeError: neither Docker nor Podman is available.
@@ -181,11 +186,17 @@ def run(
 
     argv = _normalize_command(command)
     runtime = detect_runtime()
-    name = f"breakpoint-sandbox-{uuid.uuid4().hex[:12]}"
+
+    if name is None:
+        container_name = f"breakpoint-sandbox-{uuid.uuid4().hex[:12]}"
+    else:
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("name must be a non-empty string when provided.")
+        container_name = name.strip()
 
     docker_argv = _build_argv(
         runtime=runtime,
-        name=name,
+        name=container_name,
         argv=argv,
         image=image,
         network=network,
@@ -202,7 +213,7 @@ def run(
             timeout=timeout_value,
         )
     except subprocess.TimeoutExpired as exc:
-        _kill_container(runtime, name)
+        _kill_container(runtime, container_name)
         return ContainerResult(
             exit_code=None,
             stdout=_text(exc.stdout),
