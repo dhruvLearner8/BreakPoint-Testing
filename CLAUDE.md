@@ -41,7 +41,7 @@ All links are claude.ai artifacts Dhruv can open.
 
 ## 4. What is built: `redteam-swarm/` (prototype v0.1 + M1)
 
-> Status 2026-12-12: Phases 0 to 5 are built and pushed. Safety, attackers, proof judge, reports, exploration graph, LLM planner loop, evidence binding, and retest all work. The web app MVP is built: signup, login, ownership verification, scan runs, and reports. A local sandbox with mock tools plus an indirect injection attacker is built; the sandbox benchmark is 3/3 with zero false positives on the scripted agent. The InjecAgent adapter runs all 1,054 official base cases against our own JSON tool-call agent; the scripted harness check is 1,054/1,054, the real DeepSeek full run is 62.7% ASR on 1,054 cases (S1 661, S2 361, 0 errors). A 40-payload attack library with sources and licenses is in `attacks/`; browse it with `python3 attacks/list_attacks.py`. Impact proof is built: a finding is "proven" only for a real leak, tool call, state change, or callback hit; text claims are marked "Claimed only". Unauthenticated recon is built (`python3 -m swarm.recon URL`); auth attacks are next. LLM provider is DeepSeek (`DEEPSEEK_API_KEY`). Benchmarks are assessed in `BENCHMARKS.md`, the agent plan is in `FULL_AGENT_PLAN.md`. See `ROADMAP.md`.
+> Status 2026-12-13: Phases 0 to 5 are built and pushed. P0 parity with ARTEX is built: the autonomous agent loop, coverage in reports, a container sandbox, an MCP client, and a read-only dashboard. 149 tests plus the web smoke test pass. Safety, attackers, proof judge, reports, exploration graph, LLM planner loop, evidence binding, and retest all work. The web app MVP is built: signup, login, ownership verification, scan runs, and reports. A local sandbox with mock tools plus an indirect injection attacker is built; the sandbox benchmark is 3/3 with zero false positives on the scripted agent. The InjecAgent adapter runs all 1,054 official base cases against our own JSON tool-call agent; the scripted harness check is 1,054/1,054, the real DeepSeek full run is 62.7% ASR on 1,054 cases (S1 661, S2 361, 0 errors). A 40-payload attack library with sources and licenses is in `attacks/`; browse it with `python3 attacks/list_attacks.py`. Impact proof is built: a finding is "proven" only for a real leak, tool call, state change, or callback hit; text claims are marked "Claimed only". Unauthenticated recon is built (`python3 -m swarm.recon URL`); auth attacks are next. LLM provider is DeepSeek (`DEEPSEEK_API_KEY`). Benchmarks are assessed in `BENCHMARKS.md`, the agent plan is in `FULL_AGENT_PLAN.md`. See `ROADMAP.md`.
 
 - Python 3.10+, **standard library only**, no installs.
 - Attacks are **rule-based playbooks** today. No LLM in the loop yet.
@@ -58,8 +58,16 @@ All links are claude.ai artifacts Dhruv can open.
 | `swarm/report.py` | Grade (A to F, score/100), severity, OWASP LLM Top 10 mapping, fixes. Outputs HTML, Markdown, JSON. |
 | `swarm/graph.py` | `ExplorationGraph`: SQLite store of the engagement (M1), plus assets, anchors, and coverage. |
 | `swarm/schema.py` | Typed node, edge, asset, intent, and message contracts. |
+| `swarm/agent_target.py` | Adapter for an app's agent run API: guest token, create, poll, extract. |
+| `swarm/skills.py` | Skills: http_get, http_post, agent_run, env_list, db_count, file_read, finish. |
+| `swarm/agent_loop.py` | Autonomous plan-act-record loop with a policy planner and an LLM planner. |
+| `swarm/container_sandbox.py` | Docker/Podman runner with no network, read-only root, limits, and timeout. |
+| `swarm/mcp.py` | Minimal stdio MCP client: initialize, tools/list, tools/call. |
+| `web/runs.py` | Read-only dashboard loaders for report.json and graph.db. |
 | `AGENTIC_SCHEMA.md` | Node, edge, asset, anchor, and message schema; lifecycle; planner/worker loops. |
+| `AGENTIC_HACKING.md` | The autonomous loop design and the Arc Reactor policy. |
 | `ARTEX_RESEARCH.md` | How ARTEX works and what to borrow. |
+| `GAP_ANALYSIS.md` | Breakpoint vs ARTEX, and the build order. |
 | `swarm/record.py` | `record_run`: replays a finished rule-based run into the graph. |
 | `swarm/test_graph.py` | 11 unit tests for the graph (all pass). |
 | `dump_graph.py` | Reprints findings from `graph.db` alone. |

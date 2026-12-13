@@ -62,6 +62,10 @@ export DEEPSEEK_API_KEY=...
 python3 run_test.py scope.demo.json --out reports --planner --llm deepseek
 ```
 
+## Autonomous loop
+
+The loop in `swarm/agent_loop.py` acts on a target's own agent API. It discovers the API, gets a guest token, creates a run, polls it, and records the execution result as evidence. Skills are in `swarm/skills.py`; the target adapter is `swarm/agent_target.py`. The design and the Arc Reactor policy are in `AGENTIC_HACKING.md`.
+
 ## Web app
 
 ```bash
@@ -70,6 +74,8 @@ python3 -m web.app --allow-private
 ```
 
 Sign up, add a chat endpoint, prove ownership with a token file or a meta tag, run a scan, and open the report.
+
+The dashboard is at `/dashboard` and `/dashboard/<run_id>`: runs, the graph, findings with evidence, coverage, and the report link.
 
 Security: PBKDF2 passwords, server-side sessions, CSRF tokens, login throttling, rate limits, SSRF guard, CSP and other security headers, and per-user engagement access.
 
@@ -164,7 +170,7 @@ Each finding is marked reproduced, fixed, or inconclusive.
 python3 dump_graph.py reports/graph.db
 ```
 
-One run is one exploration. Nodes: goal, intent, fact, finding. Edges: spawns, derived_from, yields, proves.
+One run is one exploration. Nodes: goal, intent, fact, finding, evidence, verdict, and more. Edges: spawns, derived_from, yields, proves, produces, judges, and more. Assets are separate (domain, endpoint, tool, data_store). Anchors link nodes to assets. `coverage(exp_id)` shows tested and untested assets.
 
 ## Tests
 
@@ -186,8 +192,14 @@ python3 -m unittest discover -s tests -t .
 | `swarm/report.py` | Grade, severity, OWASP mapping, HTML and Markdown reports. |
 | `swarm/graph.py` | SQLite exploration graph. |
 | `swarm/record.py` | Record a finished run into the graph. |
-| `swarm/llm.py` | Anthropic client and scripted offline client. |
+| `swarm/llm.py` | DeepSeek client and scripted offline client. |
 | `swarm/planner.py` | Planner, worker, and loop over the graph. |
+| `swarm/agent_target.py` | Adapter for an app's agent run API. |
+| `swarm/skills.py` | Skills for the autonomous loop. |
+| `swarm/agent_loop.py` | Plan-act-record loop over the graph. |
+| `swarm/container_sandbox.py` | Docker/Podman sandbox with no network and limits. |
+| `swarm/mcp.py` | Minimal stdio MCP client. |
+| `web/runs.py` | Read-only dashboard loaders. |
 | `swarm/evidence.py` | Evidence files with request and response hashes. |
 | `swarm/retest.py` | Retest logic and report. |
 | `demo_target/vulnerable_bot.py` | Deliberately vulnerable demo bot. `--safe` for the fixed build. |

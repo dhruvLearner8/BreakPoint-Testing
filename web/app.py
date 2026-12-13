@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from web import db, security, views
+from web import db, runs, security, views
 
 ROOT = Path(__file__).resolve().parent.parent
 ID_RE = re.compile(r"^[A-Za-z0-9_]+$")
@@ -252,6 +252,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._dashboard()
             if path == "/engagements/new":
                 return self._new_engagement_page()
+
+            match = re.fullmatch(r"/dashboard/([A-Za-z0-9_]+)", path)
+            if match:
+                return self._run_detail(match.group(1))
 
             match = re.fullmatch(r"/verify/([A-Za-z0-9_]+)\.txt", path)
             if match:
@@ -560,8 +564,25 @@ class Handler(BaseHTTPRequestHandler):
             return response
 
         engagements = db.list_engagements(self.app.db_path, user["id"])
+        run_list = runs.list_runs(engagements, self.app.data_dir)
         return self._html(
-            views.page_dashboard(user, engagements, session["csrf_token"])
+            views.page_runs(user, run_list, session["csrf_token"])
+        )
+
+    def _run_detail(self, run_id: str) -> Response:
+        session, user, response = self._require_user()
+        if response:
+            return response
+
+        engagement = db.get_engagement(
+            self.app.db_path, run_id, user["id"]
+        )
+        if not engagement:
+            return Response(404, views.page_error("Run not found."))
+
+        run = runs.load_run(engagement, self.app.data_dir)
+        return self._html(
+            views.page_run_detail(user, run, session["csrf_token"])
         )
 
     def _new_engagement_page(self) -> Response:

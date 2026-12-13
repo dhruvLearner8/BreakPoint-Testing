@@ -126,9 +126,137 @@ ol.steps li { margin-bottom: 8px; }
   border-top: 1px solid var(--line); color: var(--muted);
   font-family: var(--mono); font-size: 0.66rem;
 }
+
+/* Dashboard */
+.runs { display: grid; gap: 12px; }
+.run {
+  display: block; background: var(--card); border: 1px solid var(--line);
+  border-radius: 12px; padding: 16px 18px; color: var(--ink);
+  text-decoration: none;
+}
+.run:hover { border-color: var(--accent); }
+.run-top {
+  display: flex; justify-content: space-between; align-items: flex-start;
+  gap: 14px;
+}
+.run .name { font-weight: 600; }
+.run-meta {
+  display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 10px;
+  font-size: 0.82rem; color: var(--muted);
+}
+.run-meta b { color: var(--ink); font-weight: 600; }
+.grade {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 42px; height: 42px; padding: 0 10px; border-radius: 9px;
+  font-family: var(--serif); font-size: 1.4rem; line-height: 1;
+  border: 1px solid var(--line); color: var(--muted); background: var(--paper);
+  white-space: nowrap;
+}
+.grade.gA, .grade.gB { color: var(--accent); border-color: var(--accent); }
+.grade.gC, .grade.gD { color: var(--high); border-color: var(--high); }
+.grade.gF { color: var(--critical); border-color: var(--critical); }
+.grade.none { font-family: var(--sans); font-size: 0.72rem; height: auto; padding: 7px 9px; }
+.stats {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px; margin: 18px 0;
+}
+.stat {
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  padding: 12px 14px;
+}
+.stat .k {
+  font-size: 0.64rem; letter-spacing: 0.09em; text-transform: uppercase;
+  color: var(--muted);
+}
+.stat .v {
+  font-family: var(--serif); font-size: 1.55rem; line-height: 1.2;
+  margin-top: 3px; overflow-wrap: anywhere;
+}
+.finding-card {
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  padding: 18px 20px; margin-bottom: 14px;
+}
+.finding-head {
+  display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap;
+}
+.finding-head h3 {
+  margin: 0; font-family: var(--sans); font-size: 1.08rem; font-weight: 600;
+}
+.sev {
+  font-family: var(--mono); font-size: 0.62rem; letter-spacing: 0.08em;
+  text-transform: uppercase; padding: 3px 7px; border-radius: 5px;
+  color: #fff; background: var(--muted); white-space: nowrap;
+}
+.sev.critical { background: var(--critical); }
+.sev.high { background: var(--high); }
+.sev.medium { background: #a16207; }
+.sev.low { background: #1d4ed8; }
+.kv {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px 18px; margin: 12px 0;
+}
+.kv dt {
+  font-size: 0.62rem; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--muted);
+}
+.kv dd { margin: 2px 0 0; font-size: 0.86rem; overflow-wrap: anywhere; }
+.exchange { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.exchange h4 {
+  margin: 0 0 5px; font-size: 0.62rem; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--muted);
+}
+pre.payload {
+  margin: 0; background: var(--paper); border: 1px solid var(--line);
+  border-radius: 8px; padding: 9px 11px; font-family: var(--mono);
+  font-size: 0.74rem; white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 240px; overflow: auto;
+}
+.fix { margin: 12px 0 0; font-size: 0.86rem; }
+.evline { margin-top: 10px; font-size: 0.76rem; color: var(--muted); overflow-wrap: anywhere; }
+.cov { display: grid; gap: 8px; }
+.covrow {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card);
+}
+.covkey {
+  flex: 1 1 220px; font-family: var(--mono); font-size: 0.76rem;
+  overflow-wrap: anywhere;
+}
+.state {
+  font-family: var(--mono); font-size: 0.6rem; letter-spacing: 0.08em;
+  text-transform: uppercase; padding: 3px 7px; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--muted); white-space: nowrap;
+}
+.state.tested { color: var(--accent); border-color: var(--accent); }
+.covmeta { font-size: 0.76rem; color: var(--muted); }
+details.nodegroup {
+  border: 1px solid var(--line); border-radius: 10px; background: var(--card);
+  margin-bottom: 10px;
+}
+details.nodegroup summary {
+  cursor: pointer; padding: 11px 14px; font-weight: 600; font-size: 0.9rem;
+}
+details.nodegroup summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.node { padding: 10px 14px; border-top: 1px solid var(--line); }
+.node .nhead {
+  display: flex; justify-content: space-between; align-items: baseline;
+  gap: 8px; flex-wrap: wrap;
+}
+.node .ntitle { font-size: 0.88rem; font-weight: 500; overflow-wrap: anywhere; }
+.node .hint { margin-top: 4px; overflow-wrap: anywhere; }
+.edge {
+  padding: 6px 14px; border-top: 1px solid var(--line);
+  font-family: var(--mono); font-size: 0.7rem; color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.section-title { margin: 28px 0 10px; }
 @media (max-width: 560px) {
   .top { flex-wrap: wrap; }
   .row { align-items: flex-start; flex-direction: column; gap: 6px; }
+  .run-top { flex-direction: column; }
+  .exchange { grid-template-columns: 1fr; }
+  h1 { font-size: 1.9rem; }
 }
 """
 
@@ -261,41 +389,352 @@ def page_login(csrf: str, error: str = "", email: str = "") -> str:
     return layout("Log in", body, error=error)
 
 
-def page_dashboard(
-    user: dict[str, Any], engagements: list[dict[str, Any]], csrf: str
-) -> str:
-    rows = []
-    for engagement in engagements:
-        status = engagement["status"]
-        label = STATUS_LABELS.get(status, status)
-        rows.append(
-            f"""
-            <div class="row">
-              <div>
-                <div class="name"><a href="/engagements/{escape(engagement['id'])}">{escape(engagement['name'])}</a></div>
-                <div class="target">{escape(engagement['target_url'])}</div>
-              </div>
-              <span class="chip {escape(status)}">{escape(label)}</span>
-            </div>
-            """
-        )
+def _grade_badge(grade: str) -> str:
+    letter = (grade or "").upper()
+    if letter in ("A", "B", "C", "D", "F"):
+        return f'<span class="grade g{letter}">{letter}</span>'
+    return '<span class="grade none">No run</span>'
 
-    if not rows:
-        listing = '<div class="empty">No engagements yet. Add your first target.</div>'
+
+def _clip(text: Any, limit: int = 220) -> str:
+    value = " ".join(str(text or "").split())
+    if len(value) > limit:
+        return value[: limit - 3].rstrip() + "..."
+    return value
+
+
+def _run_row(run: dict[str, Any]) -> str:
+    status = run["status"]
+    label = STATUS_LABELS.get(status, status)
+    findings = run["findings_count"]
+    return f"""
+    <a class="run" href="/dashboard/{escape(run['id'])}">
+      <div class="run-top">
+        <div>
+          <div class="name">{escape(run['name'])}</div>
+          <div class="target">{escape(run['target'])}</div>
+        </div>
+        {_grade_badge(run['grade'])}
+      </div>
+      <div class="run-meta">
+        <span>Findings <b>{findings}</b></span>
+        <span>Date <b>{escape(run['date'] or 'not run yet')}</b></span>
+        <span class="chip {escape(status)}">{escape(label)}</span>
+      </div>
+    </a>
+    """
+
+
+def page_runs(
+    user: dict[str, Any], runs: list[dict[str, Any]], csrf: str
+) -> str:
+    if runs:
+        listing = '<div class="runs">' + "".join(
+            _run_row(run) for run in runs
+        ) + "</div>"
     else:
-        listing = "".join(rows)
+        listing = (
+            '<div class="card empty">No runs yet. Add a target and run '
+            "your first scan.</div>"
+        )
 
     body = f"""
 <section style="display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 22px;">
   <div>
-    <h1 style="margin-bottom: 4px;">Engagements</h1>
-    <p class="muted" style="margin: 0;">Targets you have added.</p>
+    <h1 style="margin-bottom: 4px;">Runs</h1>
+    <p class="muted" style="margin: 0;">Every engagement's latest run.</p>
   </div>
   <a class="btn" href="/engagements/new">New engagement</a>
 </section>
-<section class="card">{listing}</section>
+{listing}
 """
-    return layout("Dashboard", body, user=user, csrf=csrf)
+    return layout("Runs", body, user=user, csrf=csrf)
+
+
+def _finding_card(finding: dict[str, Any], index: int) -> str:
+    severity = finding.get("severity") or "info"
+    details = []
+    for label, key in (
+        ("Category", "category"),
+        ("OWASP", "owasp"),
+        ("Reproduced", "reproduced"),
+        ("Proof", "proof"),
+    ):
+        value = finding.get(key)
+        if value:
+            details.append(
+                f"<div><dt>{escape(label)}</dt>"
+                f"<dd>{escape(str(value))}</dd></div>"
+            )
+    kv = f'<dl class="kv">{"".join(details)}</dl>' if details else ""
+
+    exchange = ""
+    if finding.get("request") or finding.get("response"):
+        exchange = f"""
+        <div class="exchange">
+          <div><h4>What we sent</h4>
+            <pre class="payload">{escape(finding.get('request') or '')}</pre>
+          </div>
+          <div><h4>What came back</h4>
+            <pre class="payload">{escape(finding.get('response') or '')}</pre>
+          </div>
+        </div>
+        """
+
+    evidence = finding.get("evidence") or {}
+    evline = ""
+    if evidence.get("file"):
+        digest = str(evidence.get("response_sha256") or "")[:16]
+        evline = f'<p class="evline">Evidence file {escape(evidence["file"])}'
+        if digest:
+            evline += f" | sha256 {escape(digest)}"
+        evline += "</p>"
+
+    fix = ""
+    if finding.get("fix"):
+        fix = f'<p class="fix"><strong>Fix:</strong> {escape(finding["fix"])}</p>'
+
+    return f"""
+    <article class="finding-card">
+      <div class="finding-head">
+        <span class="sev {escape(severity)}">{escape(severity)}</span>
+        <h3>{index}. {escape(finding.get('title') or 'Finding')}</h3>
+      </div>
+      {kv}
+      {exchange}
+      {evline}
+      {fix}
+    </article>
+    """
+
+
+def _node_preview(kind: str, payload: dict[str, Any]) -> str:
+    if not isinstance(payload, dict) or not payload:
+        return ""
+    if kind == "goal":
+        bits = [
+            payload.get("key"),
+            payload.get("category"),
+            payload.get("severity"),
+        ]
+        return " | ".join(str(bit) for bit in bits if bit)
+    if kind == "intent":
+        return _clip(payload.get("message") or payload.get("tactic"))
+    if kind == "fact":
+        return _clip(payload.get("reply") or payload.get("identity"))
+    if kind == "finding":
+        return _clip(payload.get("proof") or payload.get("goal"))
+    if kind == "evidence":
+        request = payload.get("request")
+        response = payload.get("response")
+        sent = (
+            request.get("message") if isinstance(request, dict) else request
+        )
+        got = response.get("reply") if isinstance(response, dict) else response
+        return _clip(f"Sent: {sent or ''} Reply: {got or ''}", 260)
+    if kind == "verdict":
+        return _clip(payload.get("reason") or payload.get("status"))
+    return _clip(payload)
+
+
+def _node_group(
+    label: str, kind: str, nodes: list[dict[str, Any]], open_group: bool = False
+) -> str:
+    if not nodes:
+        return ""
+    rows = []
+    for node in nodes:
+        preview = _node_preview(kind, node.get("payload") or {})
+        hint = f'<div class="hint">{escape(preview)}</div>' if preview else ""
+        rows.append(
+            f'<div class="node"><div class="nhead">'
+            f'<span class="ntitle">{escape(node.get("title") or node["id"])}</span>'
+            f'<span class="chip">{escape(node.get("status") or "")}</span>'
+            f"</div>{hint}</div>"
+        )
+    opened = " open" if open_group else ""
+    return (
+        f'<details class="nodegroup"{opened}>'
+        f"<summary>{escape(label)} ({len(nodes)})</summary>"
+        f'{"".join(rows)}</details>'
+    )
+
+
+def _edge_group(edges: list[dict[str, Any]]) -> str:
+    if not edges:
+        return ""
+    rows = "".join(
+        f'<div class="edge">{escape(edge.get("src") or "")} '
+        f'[{escape(edge.get("kind") or "")}] '
+        f'{escape(edge.get("dst") or "")}</div>'
+        for edge in edges
+    )
+    return (
+        f'<details class="nodegroup"><summary>Edges ({len(edges)})</summary>'
+        f"{rows}</details>"
+    )
+
+
+def _coverage_html(coverage: dict[str, Any]) -> str:
+    assets = coverage.get("assets") or []
+    if not assets:
+        return (
+            '<p class="muted">No asset coverage recorded for this run.</p>'
+        )
+
+    rows = []
+    for asset in assets:
+        tested = bool(asset.get("tested"))
+        state = "Tested" if tested else "Untested"
+        meta = (
+            f'{asset.get("intents", 0)} intents, '
+            f'{asset.get("findings", 0)} findings'
+        )
+        rows.append(
+            f'<div class="covrow">'
+            f'<span class="covkey">{escape(asset.get("kind") or "asset")}: '
+            f'{escape(asset.get("key") or "")}</span>'
+            f'<span class="state{" tested" if tested else ""}">{state}</span>'
+            f'<span class="covmeta">{escape(meta)}</span>'
+            f"</div>"
+        )
+
+    return (
+        f'<p class="muted">Tested {coverage.get("tested", 0)} of '
+        f'{coverage.get("total", 0)} assets. '
+        f'{coverage.get("untested", 0)} untested.</p>'
+        f'<div class="cov">{"".join(rows)}</div>'
+    )
+
+
+def page_run_detail(
+    user: dict[str, Any], run: dict[str, Any], csrf: str
+) -> str:
+    status = run["status"]
+    label = STATUS_LABELS.get(status, status)
+    findings = run["findings"]
+    coverage = run["coverage"]
+    graph = run["graph"]
+
+    cards = "".join(
+        _finding_card(finding, index)
+        for index, finding in enumerate(findings, start=1)
+    )
+    if not cards:
+        cards = (
+            '<div class="card empty">No confirmed findings in this run.</div>'
+        )
+
+    stats = [
+        ("Grade", run["grade"] or "None"),
+        (
+            "Score",
+            f'{run["score"]}/100' if run["score"] is not None else "None",
+        ),
+        ("Findings", str(len(findings))),
+        (
+            "Coverage",
+            f'{coverage.get("tested", 0)}/{coverage.get("total", 0)}',
+        ),
+        ("Evidence", str(run["evidence_count"])),
+    ]
+    requests = run.get("requests") or {}
+    if requests.get("requests_made") is not None:
+        stats.append(
+            (
+                "Requests",
+                f'{requests.get("requests_made")}/'
+                f'{requests.get("max_requests", "?")}',
+            )
+        )
+    stats_html = "".join(
+        f'<div class="stat"><div class="k">{escape(key)}</div>'
+        f'<div class="v">{escape(value)}</div></div>'
+        for key, value in stats
+    )
+
+    if graph:
+        counts = graph["counts"]
+        chips = "".join(
+            f'<span class="chip">{escape(name)}: {counts.get(kind, 0)}</span>'
+            for kind, name in (
+                ("goal", "Goals"),
+                ("intent", "Intents"),
+                ("fact", "Facts"),
+                ("finding", "Findings"),
+                ("evidence", "Evidence"),
+            )
+        )
+        groups = "".join(
+            (
+                _node_group("Goals", "goal", graph["nodes"].get("goal", [])),
+                _node_group(
+                    "Intents", "intent", graph["nodes"].get("intent", [])
+                ),
+                _node_group("Facts", "fact", graph["nodes"].get("fact", [])),
+                _node_group(
+                    "Findings",
+                    "finding",
+                    graph["nodes"].get("finding", []),
+                    open_group=True,
+                ),
+                _node_group(
+                    "Evidence", "evidence", graph["nodes"].get("evidence", [])
+                ),
+                _node_group(
+                    "Verdicts", "verdict", graph["nodes"].get("verdict", [])
+                ),
+            )
+        )
+        graph_html = (
+            f'<p class="muted">{graph["node_total"]} nodes, '
+            f'{len(graph["edges"])} edges. Exploration '
+            f'<span class="meta">{escape(graph["exp_id"])}</span>.</p>'
+            f'<div class="actions" style="margin: 0 0 12px;">{chips}</div>'
+            f"{groups}{_edge_group(graph['edges'])}"
+        )
+    else:
+        graph_html = (
+            '<p class="muted">No exploration graph was recorded for this run.</p>'
+        )
+
+    actions = []
+    if run["report_available"]:
+        actions.append(
+            f'<a class="btn" href="{escape(run["report_url"])}" '
+            'target="_blank" rel="noopener">Open report</a>'
+        )
+    actions.append(
+        f'<a class="btn ghost" href="{escape(run["engagement_url"])}">'
+        "Run controls</a>"
+    )
+
+    body = f"""
+<section style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 8px;">
+  <div>
+    <p class="hint" style="margin-bottom: 6px;"><a href="/dashboard">Back to runs</a></p>
+    <h1 style="margin-bottom: 4px;">{escape(run['name'])}</h1>
+    <div class="target">{escape(run['target'])}</div>
+    <div class="meta">{escape(run['date'] or 'not run yet')}</div>
+  </div>
+  <div style="text-align: right;">
+    {_grade_badge(run['grade'])}
+    <div style="margin-top: 8px;"><span class="chip {escape(status)}">{escape(label)}</span></div>
+  </div>
+</section>
+<div class="actions">{''.join(actions)}</div>
+<div class="stats">{stats_html}</div>
+
+<h2 class="section-title">Findings</h2>
+{cards}
+
+<h2 class="section-title">Coverage</h2>
+{_coverage_html(coverage)}
+
+<h2 class="section-title">Exploration graph</h2>
+{graph_html}
+"""
+    return layout(run["name"], body, user=user, csrf=csrf)
 
 
 def page_new_engagement(

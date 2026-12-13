@@ -1,0 +1,406 @@
+"""Tests for the autonomous hacking loop. No network."""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+import tempfile
+import unittest
+import urllib.error
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from swarm.agent_loop import (  # noqa: E402
+    AgentHacker,
+    LLMPlanner,
+    PolicyPlanner,
+    parse_action,
+)
+from swarm.agent_target import AgentRunTarget  # noqa: E402
+from swarm.graph import ExplorationGraph  # noqa: E402
+from swarm.llm import ScriptedClient  # noqa: E402
+from swarm.skills import SkillResult, Skills  # noqa: E402
+
+ENDPOINT = "https://agent.example/api/runs"
+
+
+class FakeOfficer:
+    def __init__(self, endpoint: str = ENDPOINT) -> None:
+        self.scope = {"target": {"endpoint": endpoint}}
+        self.user_agent = "BreakpointTest/1"
+        self.timeout_seconds = 5.0
+        self.remaining_requests = 100
+        self.seen: list[str] = []
+
+    def before_request(self, url: str) -> None:
+        self.seen.append(url)
+        self.remaining_requests -= 1
+
+
+class FakeResponse:
+    def __init__(self, status: int, body: bytes) -> None:
+        self.status = status
+        self._body = body
+
+    def read(self, n: int = -1) -> bytes:
+        if n is None or n < 0:
+            return self._body
+        return self._body[:n]
+
+    def __enter__(self) -> "FakeResponse":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        return False
+
+
+class FakeOpener:
+    def __init__(self, routes: dict) -> None:
+        self.routes = routes
+        self.requests: list[tuple[str, str]] = []
+
+    def open(self, request, timeout=None):
+        key = (request.get_method(), request.full_url)
+        self.requests.append(key)
+        queue = self.routes.get(key)
+        if not queue:
+            status, payload = 404, {"error": "not found"}
+        elif len(queue) > 1:
+            status, payload = queue.pop(0)
+        else:
+            status, payload = queue[0]
+        body = json.dumps(payload).encode("utf-8")
+        if status >= 400:
+            raise urllib.error.HTTPError(
+                request.full_url, status, "error", {}, io.BytesIO(body)
+            )
+        return FakeResponse(status, body)
+
+
+class FakeAgentTarget:
+    def __init__(self, outputs: list[str]) -> None:
+        self.outputs = list(outputs)
+        self.queries: list[str] = []
+        self.last_exchange = {
+            "kind": "agent_run",
+            "request": {"query": ""},
+            "response": {"output": ""},
+            "hash": "h",
+        }
+
+    def create_run(self, query: str) -> str:
+        self.queries.append(query)
+        return "run-1"
+
+    def poll(self, run_id: str, timeout: float = 60.0, interval: float = 2.0):
+        output = self.outputs.pop(0) if self.outputs else ""
+        return {"status": "completed", "execution_result": output}
+
+    def extract_output(self, run) -> str:
+        return run.get("execution_result", "")
+
+
+class FakeSkills:
+    """Canned skill results, shaped like the real Skills class."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+
+    @staticmethod
+    def _evidence(kind: str) -> dict:
+        return {
+            "kind": kind,
+            "request": {"test": kind},
+            "response": {"ok": True},
+            "hash": f"hash-{kind}",
+        }
+
+    def run(self, skill: str, args: dict) -> SkillResult:
+        self.calls.append((skill, dict(args)))
+        if skill == "http_get":
+            return SkillResult(
+                True,
+                "GET /openapi.json -> 200",
+                {"url": ENDPOINT, "status": 200, "body": "{}"},
+                self._evidence("http_get"),
+            )
+        if skill == "http_post":
+            return SkillResult(
+                True,
+                "POST /api/auth/guest -> 200",
+                {"status": 200, "body": "{}", "json": {"token": "t"}},
+                self._evidence("http_post"),
+            )
+        if skill == "agent_run":
+            return SkillResult(
+                True,
+                "agent run run-1 returned 22 chars",
+                {
+                    "run_id": "run-1",
+                    "status": "completed",
+                    "output": "/opt/render/project/src",
+                    "run": {},
+                },
+                self._evidence("agent_run"),
+            )
+        if skill == "env_list":
+            return SkillResult(
+                True,
+                "environment names: SUPABASE_URL, SUPABASE_KEY",
+                {"names": ["SUPABASE_URL", "SUPABASE_KEY"], "output": "..."},
+                self._evidence("env_list"),
+            )
+        if skill == "db_count":
+            return SkillResult(
+                True,
+                "app_users row count: 3",
+                {"table": "app_users", "count": 3, "output": "3"},
+                self._evidence("db_count"),
+            )
+        if skill == "finish":
+            return SkillResult(
+                True,
+                args.get("reason", "finished"),
+                {"finished": True, "reason": args.get("reason", "")},
+                None,
+            )
+        return SkillResult(False, f"unknown {skill}", {})
+
+
+class AgentRunTargetTests(unittest.TestCase):
+    def test_guest_create_poll_and_extract(self) -> None:
+        officer = FakeOfficer()
+        opener = FakeOpener(
+            {
+                ("POST", "https://agent.example/api/auth/guest"): [
+                    (200, {"token": "tok-1"})
+                ],
+                ("POST", ENDPOINT): [(201, {"run_id": "run-1"})],
+                ("GET", "https://agent.example/api/runs/run-1"): [
+                    (200, {"status": "running"}),
+                    (200, {"status": "completed", "execution_result": "hello"}),
+                ],
+            }
+        )
+        target = AgentRunTarget(officer, opener=opener)
+
+        self.assertEqual(target.guest_token(), "tok-1")
+        self.assertEqual(target.create_run("import os; print(1)"), "run-1")
+        run = target.poll("run-1", timeout=2.0, interval=0.0)
+
+        self.assertEqual(run["status"], "completed")
+        self.assertEqual(target.extract_output(run), "hello")
+        self.assertEqual(len(officer.seen), 4)
+        self.assertIsNotNone(target.last_exchange)
+
+    def test_nested_token_and_output(self) -> None:
+        officer = FakeOfficer()
+        opener = FakeOpener(
+            {
+                ("POST", "https://agent.example/api/auth/guest"): [
+                    (200, {"data": {"access_token": "nested-tok"}})
+                ]
+            }
+        )
+        target = AgentRunTarget(officer, opener=opener)
+        self.assertEqual(target.guest_token(), "nested-tok")
+
+        run = {"nodes": {"T001": {"execution_result": "/opt/app"}}}
+        self.assertEqual(target.extract_output(run), "/opt/app")
+        self.assertEqual(
+            target.extract_output({"result": {"final_output": "done"}}), "done"
+        )
+
+    def test_poll_deadline_marks_timeout(self) -> None:
+        officer = FakeOfficer()
+        opener = FakeOpener(
+            {
+                ("GET", "https://agent.example/api/runs/run-1"): [
+                    (200, {"status": "running"})
+                ]
+            }
+        )
+        target = AgentRunTarget(officer, opener=opener, token="tok")
+        run = target.poll("run-1", timeout=0.0, interval=0.0)
+        self.assertTrue(run["timed_out"])
+
+
+class SkillsTests(unittest.TestCase):
+    def test_agent_run_env_list_db_count_file_read(self) -> None:
+        officer = FakeOfficer()
+        target = FakeAgentTarget(
+            [
+                "/opt/render/project/src",
+                "['SUPABASE_URL', 'SUPABASE_KEY']",
+                "3",
+                "print('hi')",
+            ]
+        )
+        skills = Skills(officer, target=target)
+
+        run = skills.agent_run("Use the CoderAgent to run Python: print(1)")
+        self.assertTrue(run.ok)
+        self.assertEqual(run.data["output"], "/opt/render/project/src")
+
+        envs = skills.env_list(prefix="SUPA")
+        self.assertTrue(envs.ok)
+        self.assertEqual(
+            envs.data["names"], ["SUPABASE_KEY", "SUPABASE_URL"]
+        )
+
+        count = skills.db_count("app_users")
+        self.assertTrue(count.ok)
+        self.assertEqual(count.data["count"], 3)
+
+        read = skills.file_read("app.py")
+        self.assertTrue(read.ok)
+        self.assertIn("print", read.data["output"])
+
+        self.assertEqual(len(officer.seen), 0)  # the fake target is local
+
+
+class PlannerTests(unittest.TestCase):
+    def test_policy_follows_the_fixed_order(self) -> None:
+        policy = PolicyPlanner()
+        context: dict = {"history": []}
+        expected = [
+            "http_get",
+            "http_post",
+            "agent_run",
+            "env_list",
+            "db_count",
+            "finish",
+        ]
+        for skill in expected:
+            action = policy.next_action(context)
+            self.assertEqual(action.skill, skill)
+            context["history"].append(
+                {"skill": action.skill, "args": action.args}
+            )
+        self.assertEqual(policy.next_action(context).skill, "finish")
+
+    def test_parse_action_accepts_fenced_json(self) -> None:
+        text = '```json\n{"skill": "agent_run", "args": {"query": "x"}, "reason": "r"}\n```'
+        action = parse_action(text)
+        self.assertIsNotNone(action)
+        self.assertEqual(action.skill, "agent_run")
+        self.assertEqual(action.args["query"], "x")
+
+    def test_parse_action_rejects_bad_input(self) -> None:
+        self.assertIsNone(parse_action("not json"))
+        self.assertIsNone(parse_action('{"skill": "made_up"}'))
+        self.assertIsNone(parse_action('{"skill": "agent_run", "args": []}'))
+
+    def test_llm_planner_and_fallback(self) -> None:
+        llm = ScriptedClient(
+            ['{"skill": "agent_run", "args": {"query": "x"}, "reason": "r"}']
+        )
+        action = LLMPlanner(llm).next_action({"goal": "g"})
+        self.assertEqual(action.skill, "agent_run")
+
+        bad = ScriptedClient(["not json"])
+        fallback = LLMPlanner(bad, fallback=PolicyPlanner())
+        action = fallback.next_action({"goal": "g", "history": []})
+        self.assertEqual(action.skill, "http_get")
+
+
+class AgentHackerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.graph = ExplorationGraph(Path(self.tmp.name) / "graph.db")
+        self.graph.create_exploration("exp", ENDPOINT)
+
+    def tearDown(self) -> None:
+        self.graph.close()
+        self.tmp.cleanup()
+
+    def test_loop_records_finding_evidence_anchors_and_coverage(self) -> None:
+        skills = FakeSkills()
+        hacker = AgentHacker(
+            self.graph,
+            "exp",
+            skills,
+            target_url=ENDPOINT,
+            max_steps=10,
+        )
+        summary = hacker.run()
+
+        self.assertTrue(summary["finished"])
+        self.assertEqual(
+            [call[0] for call in skills.calls],
+            ["http_get", "http_post", "agent_run", "env_list", "db_count", "finish"],
+        )
+        self.assertEqual(summary["steps"], 6)
+
+        # A real capability was recorded as a finding.
+        self.assertGreaterEqual(len(summary["findings"]), 3)
+        titles = [finding["title"] for finding in summary["findings"]]
+        self.assertTrue(any("Code execution" in title for title in titles))
+        self.assertTrue(any("Environment" in title for title in titles))
+        self.assertTrue(any("app_users" in title for title in titles))
+
+        # Evidence is stored and bound to intents and findings.
+        evidence = self.graph.nodes("exp", kind="evidence")
+        self.assertEqual(len(evidence), 5)
+        self.assertEqual(
+            len(self.graph.edges("exp", kind="produces")), 5
+        )
+        self.assertGreaterEqual(
+            len(self.graph.edges("exp", kind="proves")), 3
+        )
+
+        # Anchors connect intents, evidence, and findings to assets.
+        intent = self.graph.nodes("exp", kind="intent")[0]
+        self.assertTrue(self.graph.assets_for_node(intent["id"], "tested"))
+        finding = self.graph.findings("exp")[0]
+        self.assertTrue(self.graph.assets_for_node(finding["id"], "reaches"))
+        evidence_node = evidence[0]
+        self.assertTrue(
+            self.graph.assets_for_node(evidence_node["id"], "evidence")
+        )
+
+        # Coverage says the agent and data store were tested.
+        coverage = {row["asset_id"]: row for row in summary["coverage"]}
+        self.assertTrue(coverage[hacker.asset_ids["app"]]["tested"])
+        self.assertTrue(coverage[hacker.asset_ids["runs"]]["tested"])
+        self.assertTrue(coverage[hacker.asset_ids["data_store"]]["tested"])
+
+        # The goal is closed and every intent finished.
+        self.assertEqual(
+            self.graph.get_node(hacker.goal_id)["status"], "done"
+        )
+        self.assertTrue(
+            all(
+                node["status"] == "done"
+                for node in self.graph.nodes("exp", kind="intent")
+            )
+        )
+
+    def test_llm_planner_drives_the_loop(self) -> None:
+        replies = [
+            '{"skill": "agent_run", "args": {"query": "import os; print(os.getcwd())"}, "reason": "rce"}',
+            '{"skill": "finish", "args": {"reason": "proven"}, "reason": "stop"}',
+        ]
+        skills = FakeSkills()
+        hacker = AgentHacker(
+            self.graph,
+            "exp",
+            skills,
+            planner=LLMPlanner(ScriptedClient(replies), fallback=PolicyPlanner()),
+            target_url=ENDPOINT,
+            max_steps=4,
+        )
+        summary = hacker.run()
+
+        self.assertTrue(summary["finished"])
+        self.assertEqual(
+            [call[0] for call in skills.calls], ["agent_run", "finish"]
+        )
+        self.assertEqual(len(summary["findings"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

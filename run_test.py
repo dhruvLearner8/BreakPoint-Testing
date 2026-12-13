@@ -263,8 +263,8 @@ def main(argv: list[str] | None = None) -> int:
 
     evidence = bind(confirmed, scope["target"]["endpoint"], args.out)
 
-    if not args.planner:
-        with ExplorationGraph(graph_path) as graph:
+    with ExplorationGraph(graph_path) as graph:
+        if not args.planner:
             exp_id = record_run(
                 graph,
                 scope,
@@ -274,8 +274,11 @@ def main(argv: list[str] | None = None) -> int:
                 officer.summary(),
                 exp_id=exp_id,
             )
+        coverage = graph.coverage(exp_id)
 
-    report = build_report(scope, confirmed, officer.summary(), scout)
+    report = build_report(
+        scope, confirmed, officer.summary(), scout, coverage=coverage
+    )
     paths = write_reports(report, args.out)
 
     print(f"Scout: reachable, first reply {scout.identity[:60]!r}")

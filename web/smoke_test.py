@@ -103,7 +103,7 @@ def main() -> int:
                 "confirm": "longenough42",
             },
         )
-        assert "Engagements" in page, "signup failed"
+        assert "Runs" in page, "signup failed"
 
         page, _ = fetch(opener, "/engagements/new")
         csrf = csrf_from(page)
@@ -169,6 +169,15 @@ def main() -> int:
 
         report, _ = fetch(opener, f"/engagements/{engagement_id}/report")
         assert "Breakpoint report" in report, "report missing"
+
+        runs_page, _ = fetch(opener, "/dashboard")
+        assert "Smoke target" in runs_page, "dashboard list missing run"
+        assert "Findings" in runs_page, "dashboard list missing findings"
+
+        detail, _ = fetch(opener, f"/dashboard/{engagement_id}")
+        assert "Smoke target" in detail, "run detail missing target"
+        assert "Coverage" in detail, "run detail missing coverage"
+        assert "Findings" in detail, "run detail missing findings"
 
         print("Smoke test passed.")
         print(f"Engagement: {engagement_id}")

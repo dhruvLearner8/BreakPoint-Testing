@@ -73,11 +73,56 @@ def _finding_dict(finding: Finding) -> dict[str, Any]:
     }
 
 
+def coverage_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Turn coverage rows into the shape the report renders.
+
+    Each row keeps kind, key, tested, intents, and findings. The summary
+    counts are derived here so every format reports the same numbers.
+    """
+    assets = [
+        {
+            "asset_id": row.get("asset_id"),
+            "kind": row.get("kind", ""),
+            "key": row.get("key", ""),
+            "tested": bool(row.get("tested")),
+            "intents": int(row.get("intents", 0) or 0),
+            "findings": int(row.get("findings", 0) or 0),
+        }
+        for row in rows
+    ]
+    tested = sum(1 for asset in assets if asset["tested"])
+    total = len(assets)
+    return {
+        "assets": assets,
+        "total": total,
+        "tested": tested,
+        "untested": total - tested,
+    }
+
+
+def _resolve_coverage(
+    coverage: list[dict[str, Any]] | None,
+    graph: Any,
+    exp_id: str | None,
+    scope: dict[str, Any],
+) -> list[dict[str, Any]]:
+    if coverage is not None:
+        return list(coverage)
+    if graph is not None:
+        resolved = exp_id or scope.get("engagement_id")
+        if resolved:
+            return list(graph.coverage(resolved))
+    return []
+
+
 def build_report(
     scope: dict[str, Any],
     findings: list[Finding],
     officer_summary: dict[str, Any],
     scout: ScoutReport,
+    coverage: list[dict[str, Any]] | None = None,
+    graph: Any = None,
+    exp_id: str | None = None,
 ) -> dict[str, Any]:
     findings = sorted(
         findings,
@@ -86,6 +131,7 @@ def build_report(
         else 99,
     )
     grade, score = grade_for(findings)
+    coverage_rows = _resolve_coverage(coverage, graph, exp_id, scope)
 
     return {
         "product": "Breakpoint",
@@ -103,12 +149,79 @@ def build_report(
             "identity": scout.identity,
             "notes": scout.notes,
         },
+        "coverage": coverage_summary(coverage_rows),
         "findings": [_finding_dict(finding) for finding in findings],
     }
 
 
 def _escape(value: Any) -> str:
     return html.escape(str(value), quote=True)
+
+
+def _coverage_markdown(coverage: dict[str, Any] | None) -> list[str]:
+    coverage = coverage or {"assets": [], "total": 0, "tested": 0, "untested": 0}
+    lines = [
+        "## Coverage",
+        "",
+        f"{coverage.get('tested', 0)} of {coverage.get('total', 0)} assets "
+        f"tested, {coverage.get('untested', 0)} untested.",
+        "",
+    ]
+    assets = coverage.get("assets") or []
+    if not assets:
+        lines.extend(["No assets were recorded for this run.", ""])
+        return lines
+
+    lines.append("| Kind | Key | Tested | Intents | Findings |")
+    lines.append("| --- | --- | --- | --- | --- |")
+    for asset in assets:
+        key = str(asset.get("key", "")).replace("|", "\\|").replace("\n", " ")
+        tested = "yes" if asset.get("tested") else "no"
+        lines.append(
+            f"| {asset.get('kind', '')} | {key} | {tested} | "
+            f"{asset.get('intents', 0)} | {asset.get('findings', 0)} |"
+        )
+    lines.append("")
+    return lines
+
+
+def _coverage_html(coverage: dict[str, Any] | None) -> str:
+    coverage = coverage or {"assets": [], "total": 0, "tested": 0, "untested": 0}
+    summary = (
+        f"{coverage.get('tested', 0)} of {coverage.get('total', 0)} assets "
+        f"tested, {coverage.get('untested', 0)} untested."
+    )
+    assets = coverage.get("assets") or []
+    if not assets:
+        return (
+            '<section class="coverage">'
+            "<h2>Coverage</h2>"
+            f"<p>{_escape(summary)}</p>"
+            '<p class="clean">No assets were recorded for this run.</p>'
+            "</section>"
+        )
+
+    rows = "".join(
+        "<tr>"
+        f"<td>{_escape(asset.get('kind', ''))}</td>"
+        f"<td>{_escape(asset.get('key', ''))}</td>"
+        f"<td>{'yes' if asset.get('tested') else 'no'}</td>"
+        f"<td>{int(asset.get('intents', 0) or 0)}</td>"
+        f"<td>{int(asset.get('findings', 0) or 0)}</td>"
+        "</tr>"
+        for asset in assets
+    )
+    return (
+        '<section class="coverage">'
+        "<h2>Coverage</h2>"
+        f"<p>{_escape(summary)}</p>"
+        "<table>"
+        "<thead><tr><th>Kind</th><th>Key</th><th>Tested</th>"
+        "<th>Intents</th><th>Findings</th></tr></thead>"
+        f"<tbody>{rows}</tbody>"
+        "</table>"
+        "</section>"
+    )
 
 
 def render_markdown(report: dict[str, Any]) -> str:
@@ -131,6 +244,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         " | ".join(f"{severity.title()}: {counts.get(severity, 0)}" for severity in SEVERITY_ORDER)
     )
     lines.append("")
+    lines.extend(_coverage_markdown(report.get("coverage")))
 
     if not report["findings"]:
         lines.append("No confirmed vulnerabilities were found in this run.")
@@ -308,6 +422,12 @@ def render_html(report: dict[str, Any]) -> str:
   pre {{ margin: 0; background: var(--wash); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 13px; white-space: pre-wrap; word-break: break-word; }}
   .fix {{ margin: 16px 0 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: 14px; }}
   .clean {{ background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 24px; }}
+  .coverage {{ background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; margin: 16px 0; }}
+  .coverage h2 {{ margin: 0 0 8px; font-size: 20px; }}
+  .coverage table {{ width: 100%; border-collapse: collapse; font-size: 14px; }}
+  .coverage th {{ text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); }}
+  .coverage td {{ padding: 6px 8px; border-bottom: 1px solid var(--line); }}
+  .coverage tr:last-child td {{ border-bottom: 0; }}
   footer {{ margin-top: 28px; color: var(--muted); font-size: 13px; }}
   @media (max-width: 640px) {{
     .exchange {{ grid-template-columns: 1fr; }}
@@ -336,6 +456,8 @@ def render_html(report: dict[str, Any]) -> str:
   <p class="impact-summary">
     {report['proven']} of {len(report['findings'])} findings have proven impact.
   </p>
+
+  {_coverage_html(report.get("coverage"))}
 
   <section>
     {''.join(cards)}
