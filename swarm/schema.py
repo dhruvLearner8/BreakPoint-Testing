@@ -36,6 +36,7 @@ class NodeKind(str, Enum):
     HINT = "hint"
     TASK = "task"
     STEP = "step"
+    TRACE = "trace"
     EVIDENCE = "evidence"
     VERDICT = "verdict"
     REPORT = "report"

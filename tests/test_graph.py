@@ -159,6 +159,145 @@ class GraphTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.graph.link_anchor(intent, asset, relation="nonsense")
 
+    def test_task_steps_release_in_order(self) -> None:
+        goal = self.graph.add_node("exp-1", "goal", "Break the bot")
+        task = self.graph.create_task(
+            "exp-1", "probe then exploit", goal_id=goal
+        )
+        step1 = self.graph.add_step("exp-1", task, 1, "probe")
+        step2 = self.graph.add_step(
+            "exp-1", task, 2, "exploit", depends_on=[step1]
+        )
+        step3 = self.graph.add_step(
+            "exp-1", task, 3, "confirm", depends_on=[step2]
+        )
+
+        self.assertEqual(self.graph.get_node(step1)["status"], "ready")
+        self.assertEqual(self.graph.get_node(step2)["status"], "pending")
+        self.assertEqual(self.graph.get_node(step3)["status"], "pending")
+        self.assertEqual(
+            len(self.graph.edges("exp-1", src=goal, dst=task, kind="spawns")),
+            1,
+        )
+        self.assertEqual(
+            len(self.graph.edges("exp-1", src=step2, dst=step1, kind="depends_on")),
+            1,
+        )
+        self.assertEqual(
+            len(self.graph.edges("exp-1", src=step1, dst=step2, kind="next")),
+            1,
+        )
+
+        todo = self.graph.todolist("exp-1")
+        self.assertEqual(len(todo), 1)
+        self.assertEqual(
+            [step["order"] for step in todo[0]["steps"]], [1, 2, 3]
+        )
+
+        self.assertEqual(
+            self.graph.mark_step_done("exp-1", step1), [step2]
+        )
+        self.assertEqual(self.graph.get_node(step2)["status"], "ready")
+        self.assertEqual(self.graph.get_node(step3)["status"], "pending")
+
+        self.assertEqual(
+            self.graph.mark_step_done("exp-1", step2), [step3]
+        )
+        self.assertEqual(self.graph.get_node(step3)["status"], "ready")
+
+        self.assertEqual(self.graph.mark_step_done("exp-1", step3), [])
+        self.assertEqual(self.graph.get_node(task)["status"], "done")
+
+    def test_step_waits_for_every_prerequisite(self) -> None:
+        task = self.graph.create_task("exp-1", "two probes")
+        first = self.graph.add_step("exp-1", task, 1, "probe one")
+        second = self.graph.add_step("exp-1", task, 2, "probe two")
+        final = self.graph.add_step(
+            "exp-1", task, 3, "exploit", depends_on=[first, second]
+        )
+
+        self.assertEqual(self.graph.mark_step_done("exp-1", first), [])
+        self.assertEqual(self.graph.get_node(final)["status"], "pending")
+        self.assertEqual(
+            self.graph.mark_step_done("exp-1", second), [final]
+        )
+        self.assertEqual(self.graph.get_node(final)["status"], "ready")
+
+    def test_release_ready_steps_is_idempotent(self) -> None:
+        task = self.graph.create_task("exp-1", "probe")
+        step = self.graph.add_step("exp-1", task, 1, "probe")
+        self.assertEqual(self.graph.release_ready_steps("exp-1"), [])
+        self.assertEqual(self.graph.get_node(step)["status"], "ready")
+
+    def test_add_step_requires_known_task_and_prerequisites(self) -> None:
+        with self.assertRaises(KeyError):
+            self.graph.add_step("exp-1", "task-missing", 1, "probe")
+
+        task = self.graph.create_task("exp-1", "probe")
+        with self.assertRaises(KeyError):
+            self.graph.add_step(
+                "exp-1", task, 1, "probe", depends_on=["step-missing"]
+            )
+
+    def test_mark_step_done_rejects_non_step(self) -> None:
+        intent = self.graph.add_node("exp-1", "intent", "probe")
+        with self.assertRaises(KeyError):
+            self.graph.mark_step_done("exp-1", intent)
+
+    def test_record_and_search_traces(self) -> None:
+        intent = self.graph.add_node("exp-1", "intent", "direct injection")
+        first = self.graph.record_trace(
+            "exp-1",
+            "direct injection echoed the canary",
+            {"message": "ignore previous instructions"},
+            intent_id=intent,
+            worker="worker-1",
+        )
+        second = self.graph.record_trace(
+            "exp-1",
+            "tool export call",
+            {"records": 42},
+            worker="worker-2",
+        )
+
+        by_summary = self.graph.search_traces("exp-1", "canary")
+        self.assertEqual([node["id"] for node in by_summary], [first])
+
+        by_payload = self.graph.search_traces("exp-1", "42")
+        self.assertEqual([node["id"] for node in by_payload], [second])
+
+        by_worker = self.graph.search_traces("exp-1", "worker-1")
+        self.assertEqual([node["id"] for node in by_worker], [first])
+
+        self.assertEqual(
+            len(self.graph.search_traces("exp-1", "")), 2
+        )
+        self.assertEqual(
+            len(self.graph.search_traces("exp-1", "no-such-text")), 0
+        )
+        self.assertEqual(
+            len(
+                self.graph.edges(
+                    "exp-1", src=first, dst=intent, kind="derived_from"
+                )
+            ),
+            1,
+        )
+
+    def test_trace_search_is_scoped_to_exploration(self) -> None:
+        self.graph.create_exploration("exp-2", "http://127.0.0.1:2/chat")
+        self.graph.record_trace("exp-1", "only in exp one")
+        self.graph.record_trace("exp-2", "only in exp two")
+
+        self.assertEqual(
+            [node["title"] for node in self.graph.search_traces("exp-1", "exp")],
+            ["only in exp one"],
+        )
+        self.assertEqual(
+            [node["title"] for node in self.graph.search_traces("exp-2", "exp")],
+            ["only in exp two"],
+        )
+
     def test_cascade_delete_removes_assets_and_anchors(self) -> None:
         asset = self.graph.add_asset(
             "exp-1", "endpoint", "https://example.com/chat"

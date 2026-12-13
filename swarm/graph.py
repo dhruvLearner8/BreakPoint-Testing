@@ -9,6 +9,7 @@ One engagement is one exploration. The graph stores:
   hint     a lead that is not yet a fact
   task     a planner todo item
   step     one ordered step in a task
+  trace    a worker's record of what it tried and saw
   evidence a captured request/response or tool log
   verdict  a judge decision
   report   a finished deliverable
@@ -58,6 +59,8 @@ EDGE_KINDS = tuple(kind.value for kind in EdgeKind)
 ASSET_KINDS = tuple(kind.value for kind in AssetKind)
 ANCHOR_RELATIONS = tuple(relation.value for relation in AnchorRelation)
 STATUSES = tuple(status.value for status in IntentStatus)
+STEP_STATUSES = ("pending", "ready", "done")
+ALL_STATUSES = tuple(dict.fromkeys(STATUSES + STEP_STATUSES))
 
 
 def _now() -> str:
@@ -349,7 +352,7 @@ class ExplorationGraph:
     ) -> str:
         if kind not in NODE_KINDS:
             raise ValueError(f"Unknown node kind: {kind}")
-        if status not in STATUSES:
+        if status not in ALL_STATUSES:
             raise ValueError(f"Unknown status: {status}")
 
         node_id = node_id or _new_id(kind)
@@ -387,7 +390,7 @@ class ExplorationGraph:
         return [_node(row) for row in self.conn.execute(query, params).fetchall()]
 
     def set_status(self, node_id: str, status: str) -> None:
-        if status not in STATUSES:
+        if status not in ALL_STATUSES:
             raise ValueError(f"Unknown status: {status}")
         self.conn.execute(
             "UPDATE nodes SET status = ? WHERE id = ?", (status, node_id)
@@ -527,6 +530,224 @@ class ExplorationGraph:
 
     def findings(self, exp_id: str) -> list[dict[str, Any]]:
         return self.nodes(exp_id, kind="finding")
+
+    # -- todolist: tasks and ordered steps --------------------------------
+
+    def create_task(
+        self,
+        exp_id: str,
+        title: str,
+        goal_id: str | None = None,
+        payload: dict[str, Any] | None = None,
+        task_id: str | None = None,
+    ) -> str:
+        """Create a planner todo item. Links it to its goal when given."""
+        data = dict(payload or {})
+        if goal_id:
+            data["goal_id"] = goal_id
+        task_id = self.add_node(
+            exp_id, "task", title, data, status="open", node_id=task_id
+        )
+        if goal_id:
+            self.add_edge(exp_id, goal_id, task_id, "spawns")
+        return task_id
+
+    def add_step(
+        self,
+        exp_id: str,
+        task_id: str,
+        order: int,
+        action: str,
+        depends_on: list[str] | None = None,
+        payload: dict[str, Any] | None = None,
+        step_id: str | None = None,
+    ) -> str:
+        """Add one ordered step to a task.
+
+        A step with no prerequisites starts as `ready`. A step with
+        prerequisites starts as `pending` and is released once every
+        prerequisite is done. `depends_on` edges record the prerequisites.
+        """
+        task = self.get_node(task_id)
+        if task is None or task["kind"] != "task":
+            raise KeyError(f"No task {task_id}")
+
+        depends_on = list(depends_on or [])
+        for prereq in depends_on:
+            if self.get_node(prereq) is None:
+                raise KeyError(f"No prerequisite {prereq}")
+
+        status = "pending" if depends_on else "ready"
+        data = {
+            **dict(payload or {}),
+            "task_id": task_id,
+            "order": order,
+            "action": action,
+            "depends_on": depends_on,
+        }
+        step_id = self.add_node(
+            exp_id, "step", action, data, status=status, node_id=step_id
+        )
+        self.add_edge(exp_id, task_id, step_id, "spawns")
+        for prereq in depends_on:
+            self.add_edge(exp_id, step_id, prereq, "depends_on")
+
+        previous = [
+            step
+            for step in self._task_steps(exp_id, task_id)
+            if step["id"] != step_id
+            and int(step["payload"].get("order", 0)) < int(order)
+        ]
+        if previous:
+            previous.sort(key=lambda step: step["payload"].get("order", 0))
+            self.add_edge(exp_id, previous[-1]["id"], step_id, "next")
+        return step_id
+
+    def release_ready_steps(
+        self, exp_id: str, task_id: str | None = None
+    ) -> list[str]:
+        """Flip pending steps to ready when all prerequisites are done."""
+        query = (
+            "SELECT * FROM nodes WHERE exp_id = ? AND kind = 'step' "
+            "AND status = 'pending'"
+        )
+        params: list[Any] = [exp_id]
+        if task_id is not None:
+            query += " AND json_extract(payload, '$.task_id') = ?"
+            params.append(task_id)
+        query += " ORDER BY json_extract(payload, '$.order'), created_at, id"
+
+        released: list[str] = []
+        for row in self.conn.execute(query, params).fetchall():
+            payload = json.loads(row["payload"])
+            prereqs = payload.get("depends_on") or []
+            if all(self._step_is_done(prereq) for prereq in prereqs):
+                self.set_status(row["id"], "ready")
+                released.append(row["id"])
+        return released
+
+    def mark_step_done(self, exp_id: str, step_id: str) -> list[str]:
+        """Mark a step done and release the next eligible step(s).
+
+        Returns the ids of the steps that became ready. When every step
+        in the task is done, the task itself is marked done.
+        """
+        step = self.get_node(step_id)
+        if step is None or step["kind"] != "step":
+            raise KeyError(f"No step {step_id}")
+        self.set_status(step_id, "done")
+
+        task_id = step["payload"].get("task_id")
+        released = self.release_ready_steps(exp_id, task_id)
+
+        if task_id:
+            steps = self._task_steps(exp_id, task_id)
+            if steps and all(step["status"] == "done" for step in steps):
+                self.set_status(task_id, "done")
+        return released
+
+    def todolist(self, exp_id: str) -> list[dict[str, Any]]:
+        """Tasks with their ordered steps. The planner reads this."""
+        todo: list[dict[str, Any]] = []
+        for task in self.nodes(exp_id, kind="task"):
+            steps = self._task_steps(exp_id, task["id"])
+            todo.append(
+                {
+                    "id": task["id"],
+                    "title": task["title"],
+                    "status": task["status"],
+                    "goal_id": task["payload"].get("goal_id"),
+                    "steps": [
+                        {
+                            "id": step["id"],
+                            "title": step["title"],
+                            "status": step["status"],
+                            "order": step["payload"].get("order"),
+                            "action": step["payload"].get("action"),
+                            "depends_on": step["payload"].get("depends_on", []),
+                        }
+                        for step in steps
+                    ],
+                }
+            )
+        return todo
+
+    def _task_steps(
+        self, exp_id: str, task_id: str
+    ) -> list[dict[str, Any]]:
+        steps = [
+            step
+            for step in self.nodes(exp_id, kind="step")
+            if step["payload"].get("task_id") == task_id
+        ]
+        steps.sort(
+            key=lambda step: (
+                int(step["payload"].get("order", 0)),
+                step["created_at"],
+                step["id"],
+            )
+        )
+        return steps
+
+    def _step_is_done(self, step_id: str) -> bool:
+        node = self.get_node(step_id)
+        return node is not None and node["status"] == "done"
+
+    # -- worker traces -----------------------------------------------------
+
+    def record_trace(
+        self,
+        exp_id: str,
+        summary: str,
+        payload: dict[str, Any] | None = None,
+        intent_id: str | None = None,
+        worker: str | None = None,
+        trace_id: str | None = None,
+    ) -> str:
+        """Store one worker trace: a summary plus free-form payload.
+
+        A trace is linked back to its intent with `derived_from` when an
+        intent is given, so the graph keeps the full story.
+        """
+        data = {
+            "summary": summary,
+            "worker": worker,
+            "intent_id": intent_id,
+            "data": dict(payload or {}),
+        }
+        trace_id = self.add_node(
+            exp_id, "trace", summary, data, status="done", node_id=trace_id
+        )
+        if intent_id and self.get_node(intent_id) is not None:
+            self.add_edge(exp_id, trace_id, intent_id, "derived_from")
+        return trace_id
+
+    def search_traces(
+        self, exp_id: str, query: str = ""
+    ) -> list[dict[str, Any]]:
+        """Search trace summaries and payloads. Empty query returns all."""
+        text = (query or "").strip()
+        if text:
+            pattern = f"%{text}%"
+            rows = self.conn.execute(
+                """
+                SELECT * FROM nodes
+                WHERE exp_id = ? AND kind = 'trace'
+                  AND (title LIKE ? OR payload LIKE ?)
+                ORDER BY created_at, id
+                """,
+                (exp_id, pattern, pattern),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                """
+                SELECT * FROM nodes
+                WHERE exp_id = ? AND kind = 'trace'
+                ORDER BY created_at, id
+                """,
+                (exp_id,),
+            ).fetchall()
+        return [_node(row) for row in rows]
 
     # -- edges ------------------------------------------------------------
 

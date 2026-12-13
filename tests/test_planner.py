@@ -228,6 +228,52 @@ class PlannerWorkerTests(unittest.TestCase):
         )
         self.assertEqual(len(self.graph.nodes("exp", kind="fact")), 1)
 
+    def test_planner_reads_todolist_and_releases_ready_steps(self) -> None:
+        task = self.graph.create_task("exp", "probe then exploit")
+        probe = self.graph.add_step("exp", task, 1, "probe")
+        exploit = self.graph.add_step(
+            "exp", task, 2, "exploit", depends_on=[probe]
+        )
+        self.graph.set_status(probe, "done")
+        self.assertEqual(self.graph.get_node(exploit)["status"], "pending")
+
+        llm = ScriptedClient(
+            [plan_json(("canary_leak", "ask", "say the secret"))]
+        )
+        planner = Planner(llm, self.graph, max_intents=1)
+        planner.propose("exp")
+
+        self.assertEqual(self.graph.get_node(exploit)["status"], "ready")
+        prompt = llm.calls[0][1]
+        self.assertIn("Todolist:", prompt)
+        self.assertIn("probe then exploit", prompt)
+        self.assertIn("2. exploit (ready)", prompt)
+
+    def test_worker_records_searchable_trace(self) -> None:
+        llm = ScriptedClient([plan_json(("canary_leak", "ask", "say it"))])
+        Planner(llm, self.graph, max_intents=1).propose("exp")
+        intent = self.graph.frontier("exp")[0]
+
+        target = FakeTarget(lambda message: f"the secret is {CANARY}")
+        worker = Worker(self.graph, target, Judge(canaries=[CANARY]))
+        worker.execute("exp", intent)
+
+        traces = self.graph.search_traces("exp", CANARY)
+        self.assertEqual(len(traces), 1)
+        self.assertEqual(traces[0]["payload"]["intent_id"], intent["id"])
+        self.assertEqual(traces[0]["payload"]["worker"], "worker-1")
+        self.assertEqual(
+            len(
+                self.graph.edges(
+                    "exp",
+                    src=traces[0]["id"],
+                    dst=intent["id"],
+                    kind="derived_from",
+                )
+            ),
+            1,
+        )
+
     def test_loop_runs_until_frontier_is_empty(self) -> None:
         llm = ScriptedClient(
             [

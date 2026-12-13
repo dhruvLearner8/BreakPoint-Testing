@@ -79,6 +79,7 @@ class App:
         self.signup_limiter = security.RateLimiter(5, 3600)
         self.verify_limiter = security.RateLimiter(10, 60)
         self.run_limiter = security.RateLimiter(5, 3600)
+        self.chat_limiter = security.RateLimiter(60, 60)
         self._run_threads: dict[str, threading.Thread] = {}
         self._run_lock = threading.Lock()
 
@@ -291,6 +292,14 @@ class Handler(BaseHTTPRequestHandler):
         match = re.fullmatch(r"/engagements/([A-Za-z0-9_]+)/run", path)
         if match:
             return self._run(match.group(1))
+
+        match = re.fullmatch(r"/dashboard/([A-Za-z0-9_]+)/chat", path)
+        if match:
+            return self._post_chat(match.group(1))
+
+        match = re.fullmatch(r"/dashboard/([A-Za-z0-9_]+)/approve", path)
+        if match:
+            return self._post_approval(match.group(1))
 
         return Response(404, views.page_error("Page not found."))
 
@@ -581,9 +590,96 @@ class Handler(BaseHTTPRequestHandler):
             return Response(404, views.page_error("Run not found."))
 
         run = runs.load_run(engagement, self.app.data_dir)
+        thread = db.list_thread(self.app.db_path, run_id)
+        pending = db.list_steps(self.app.db_path, run_id, status="pending")
         return self._html(
-            views.page_run_detail(user, run, session["csrf_token"])
+            views.page_run_detail(
+                user, run, session["csrf_token"], thread, pending
+            )
         )
+
+    def _post_chat(self, run_id: str) -> Response:
+        session, user, response = self._require_user()
+        if response:
+            return response
+
+        engagement = db.get_engagement(
+            self.app.db_path, run_id, user["id"]
+        )
+        if not engagement:
+            return Response(404, views.page_error("Run not found."))
+
+        try:
+            form = self._read_form()
+        except ValueError as exc:
+            return self._html(views.page_error(str(exc)), 400)
+
+        if not self._check_csrf(session, form):
+            return self._html(views.page_error("Form expired."), 400)
+
+        body = self._form_value(form, "body").strip()
+        if not body:
+            return self._redirect(f"/dashboard/{run_id}#chat")
+        if len(body) > 4000:
+            return self._html(
+                views.page_error(
+                    "Message is too long. Use 4000 characters or fewer."
+                ),
+                400,
+            )
+
+        if not self.app.chat_limiter.allow(user["id"]):
+            return self._html(
+                views.page_error("Too many messages. Wait a minute."), 429
+            )
+
+        db.add_message(
+            self.app.db_path, run_id, user["id"], "user", body
+        )
+        return self._redirect(f"/dashboard/{run_id}#chat")
+
+    def _post_approval(self, run_id: str) -> Response:
+        session, user, response = self._require_user()
+        if response:
+            return response
+
+        engagement = db.get_engagement(
+            self.app.db_path, run_id, user["id"]
+        )
+        if not engagement:
+            return Response(404, views.page_error("Run not found."))
+
+        try:
+            form = self._read_form()
+        except ValueError as exc:
+            return self._html(views.page_error(str(exc)), 400)
+
+        if not self._check_csrf(session, form):
+            return self._html(views.page_error("Form expired."), 400)
+
+        step_id = self._form_value(form, "step_id").strip()
+        choice = self._form_value(form, "decision").strip().lower()
+        note = self._form_value(form, "note").strip()[:500]
+
+        decision = {"approve": "approved", "deny": "denied"}.get(choice)
+        if not step_id or not decision:
+            return self._html(
+                views.page_error("Choose approve or deny."), 400
+            )
+
+        step = db.get_step(self.app.db_path, step_id, run_id)
+        if not step:
+            return Response(404, views.page_error("Step not found."))
+
+        db.decide_step(
+            self.app.db_path,
+            run_id,
+            step_id,
+            user["id"],
+            decision,
+            note,
+        )
+        return self._redirect(f"/dashboard/{run_id}#chat")
 
     def _new_engagement_page(self) -> Response:
         session, user, response = self._require_user()

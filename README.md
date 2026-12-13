@@ -77,6 +77,8 @@ Sign up, add a chat endpoint, prove ownership with a token file or a meta tag, r
 
 The dashboard is at `/dashboard` and `/dashboard/<run_id>`: runs, the graph, findings with evidence, coverage, and the report link.
 
+Each run page has a conversation thread and pending approvals. Approve or deny a step with a note.
+
 Security: PBKDF2 passwords, server-side sessions, CSRF tokens, login throttling, rate limits, SSRF guard, CSP and other security headers, and per-user engagement access.
 
 For the local demo, start the demo bot with the token shown on the engagement page:
@@ -172,6 +174,10 @@ python3 dump_graph.py reports/graph.db
 
 One run is one exploration. Nodes: goal, intent, fact, finding, evidence, verdict, and more. Edges: spawns, derived_from, yields, proves, produces, judges, and more. Assets are separate (domain, endpoint, tool, data_store). Anchors link nodes to assets. `coverage(exp_id)` shows tested and untested assets.
 
+## Recording proxy
+
+`swarm/proxy.py` records HTTP exchanges to JSONL with SHA-256 hashes. `RecordingClient` wraps urllib; `RecordingProxy` forwards HTTP. HTTPS recording needs a MITM CA and is not included yet.
+
 ## Tests
 
 ```bash
@@ -199,12 +205,13 @@ python3 -m unittest discover -s tests -t .
 | `swarm/agent_loop.py` | Plan-act-record loop over the graph. |
 | `swarm/container_sandbox.py` | Docker/Podman sandbox with no network and limits. |
 | `swarm/mcp.py` | Minimal stdio MCP client. |
+| `swarm/proxy.py` | Recording HTTP client and proxy with JSONL evidence. |
 | `web/runs.py` | Read-only dashboard loaders. |
 | `swarm/evidence.py` | Evidence files with request and response hashes. |
 | `swarm/retest.py` | Retest logic and report. |
 | `demo_target/vulnerable_bot.py` | Deliberately vulnerable demo bot. `--safe` for the fixed build. |
-| `web/app.py` | Web app server: signup, login, verification, scan runs, report. |
-| `web/db.py` | SQLite users, sessions, and engagements. |
+| `web/app.py` | Web app server: signup, login, verification, scan runs, dashboard, chat, approvals, report. |
+| `web/db.py` | SQLite users, sessions, engagements, chat messages, and approval steps. |
 | `web/security.py` | Passwords, CSRF, rate limits, SSRF guard, verification. |
 | `web/views.py` | HTML pages. |
 | `web/smoke_test.py` | End-to-end web app test. |

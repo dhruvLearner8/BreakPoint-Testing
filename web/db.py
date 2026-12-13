@@ -44,11 +44,41 @@ CREATE TABLE IF NOT EXISTS engagements (
     error TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_engagements_user ON engagements(user_id);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id TEXT PRIMARY KEY,
+    engagement_id TEXT NOT NULL REFERENCES engagements(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL DEFAULT 'user',
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chat_engagement
+    ON chat_messages(engagement_id, created_at);
+
+CREATE TABLE IF NOT EXISTS approval_steps (
+    id TEXT PRIMARY KEY,
+    engagement_id TEXT NOT NULL REFERENCES engagements(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    decided_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    decided_at TEXT,
+    note TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_steps_engagement
+    ON approval_steps(engagement_id, status);
 """
 
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def now_precise() -> str:
+    """Microsecond timestamp, so chat and approval order is stable."""
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
 def new_id(prefix: str) -> str:
@@ -257,3 +287,174 @@ def set_status(
             """,
             (status, error, report_dir, 1 if touch_run else 0, now(), engagement_id),
         )
+
+
+# -- chat thread ---------------------------------------------------------
+
+
+def add_message(
+    path: str | Path,
+    engagement_id: str,
+    user_id: str,
+    role: str,
+    body: str,
+) -> str:
+    message_id = new_id("msg")
+    with db(path) as conn:
+        conn.execute(
+            """
+            INSERT INTO chat_messages
+                (id, engagement_id, user_id, role, body, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (message_id, engagement_id, user_id, role, body, now_precise()),
+        )
+    return message_id
+
+
+def list_messages(
+    path: str | Path, engagement_id: str
+) -> list[dict[str, Any]]:
+    with db(path) as conn:
+        rows = conn.execute(
+            """
+            SELECT m.*, u.email AS author_email
+            FROM chat_messages m
+            LEFT JOIN users u ON u.id = m.user_id
+            WHERE m.engagement_id = ?
+            ORDER BY m.created_at, m.rowid
+            """,
+            (engagement_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+# -- approval steps ------------------------------------------------------
+
+
+def create_step(
+    path: str | Path,
+    engagement_id: str,
+    title: str,
+    detail: str = "",
+) -> str:
+    step_id = new_id("step")
+    with db(path) as conn:
+        conn.execute(
+            """
+            INSERT INTO approval_steps
+                (id, engagement_id, title, detail, status, created_at)
+            VALUES (?, ?, ?, ?, 'pending', ?)
+            """,
+            (step_id, engagement_id, title, detail, now_precise()),
+        )
+    return step_id
+
+
+def get_step(
+    path: str | Path, step_id: str, engagement_id: str
+) -> dict[str, Any] | None:
+    with db(path) as conn:
+        row = conn.execute(
+            "SELECT * FROM approval_steps WHERE id = ? AND engagement_id = ?",
+            (step_id, engagement_id),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def list_steps(
+    path: str | Path, engagement_id: str, status: str | None = None
+) -> list[dict[str, Any]]:
+    query = "SELECT * FROM approval_steps WHERE engagement_id = ?"
+    params: list[Any] = [engagement_id]
+    if status is not None:
+        query += " AND status = ?"
+        params.append(status)
+    query += " ORDER BY created_at, rowid"
+
+    with db(path) as conn:
+        rows = conn.execute(query, params).fetchall()
+    return [dict(row) for row in rows]
+
+
+def decide_step(
+    path: str | Path,
+    engagement_id: str,
+    step_id: str,
+    user_id: str,
+    decision: str,
+    note: str = "",
+) -> bool:
+    """Record an approve or deny decision on a pending step.
+
+    Returns False if the step is missing, already decided, or the
+    decision is not one of the two allowed values.
+    """
+    if decision not in ("approved", "denied"):
+        return False
+
+    with db(path) as conn:
+        cursor = conn.execute(
+            """
+            UPDATE approval_steps
+            SET status = ?, decided_by = ?, decided_at = ?, note = ?
+            WHERE id = ? AND engagement_id = ? AND status = 'pending'
+            """,
+            (
+                decision,
+                user_id,
+                now_precise(),
+                note,
+                step_id,
+                engagement_id,
+            ),
+        )
+        return cursor.rowcount == 1
+
+
+def list_thread(
+    path: str | Path, engagement_id: str
+) -> list[dict[str, Any]]:
+    """Messages and decided approvals, oldest first, for one run."""
+    items: list[dict[str, Any]] = []
+
+    for message in list_messages(path, engagement_id):
+        items.append(
+            {
+                "kind": "message",
+                "id": message["id"],
+                "role": message["role"],
+                "body": message["body"],
+                "created_at": message["created_at"],
+                "author_email": message.get("author_email") or "",
+            }
+        )
+
+    with db(path) as conn:
+        rows = conn.execute(
+            """
+            SELECT s.*, u.email AS approver_email
+            FROM approval_steps s
+            LEFT JOIN users u ON u.id = s.decided_by
+            WHERE s.engagement_id = ? AND s.status IN ('approved', 'denied')
+            ORDER BY s.decided_at, s.rowid
+            """,
+            (engagement_id,),
+        ).fetchall()
+
+    for row in rows:
+        step = dict(row)
+        items.append(
+            {
+                "kind": "approval",
+                "id": step["id"],
+                "decision": step["status"],
+                "step_title": step["title"],
+                "note": step["note"] or "",
+                "created_at": step["decided_at"] or "",
+                "approver_email": step.get("approver_email") or "",
+            }
+        )
+
+    items.sort(key=lambda item: (item["created_at"], item["id"]))
+    return items

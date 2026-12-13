@@ -250,6 +250,48 @@ details.nodegroup summary:focus-visible { outline: 2px solid var(--accent); outl
   font-family: var(--mono); font-size: 0.7rem; color: var(--muted);
   overflow-wrap: anywhere;
 }
+
+/* Chat and approvals */
+.chat-thread { display: grid; gap: 10px; margin-bottom: 16px; }
+.msg {
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  padding: 12px 14px;
+}
+.msg.user { border-color: var(--accent); }
+.msg.approval { background: var(--accent-soft); border-color: var(--accent); }
+.msg.approval.denied { background: var(--critical-soft); border-color: var(--critical); }
+.msg-head {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.msg-role {
+  font-family: var(--mono); font-size: 0.62rem; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--muted);
+}
+.msg-meta { font-size: 0.74rem; color: var(--muted); overflow-wrap: anywhere; }
+.msg-body { font-size: 0.92rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg-note {
+  margin-top: 6px; font-size: 0.84rem; color: var(--muted);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.chip.approved { color: var(--accent); border-color: var(--accent); }
+.chip.denied { color: var(--critical); border-color: var(--critical); }
+.chat-form { display: grid; gap: 10px; max-width: 640px; }
+.chat-form textarea {
+  width: 100%; padding: 11px 12px; border: 1px solid var(--line);
+  border-radius: 7px; background: var(--card); color: var(--ink);
+  font: inherit; resize: vertical; min-height: 76px;
+}
+.step {
+  border: 1px solid var(--line); border-radius: 10px; background: var(--card);
+  padding: 14px 16px; margin-bottom: 10px;
+}
+.step-title { font-weight: 600; overflow-wrap: anywhere; }
+.step .approval-form { display: grid; gap: 10px; margin-top: 10px; max-width: 520px; }
+.step .approval-form input[type="text"] {
+  width: 100%; padding: 9px 11px; border: 1px solid var(--line);
+  border-radius: 7px; background: var(--card); color: var(--ink); font: inherit;
+}
 .section-title { margin: 28px 0 10px; }
 @media (max-width: 560px) {
   .top { flex-wrap: wrap; }
@@ -607,8 +649,133 @@ def _coverage_html(coverage: dict[str, Any]) -> str:
     )
 
 
+def _when(value: Any) -> str:
+    text = str(value or "")
+    if not text:
+        return ""
+    text = text.replace("T", " ")
+    if "." in text:
+        text = text.split(".", 1)[0]
+    elif text.endswith("+00:00"):
+        text = text[:-6]
+    return text.rstrip() + " UTC"
+
+
+def _thread_html(thread: list[dict[str, Any]]) -> str:
+    if not thread:
+        return (
+            '<p class="muted">No messages yet. Start the conversation below.</p>'
+        )
+
+    rows = []
+    for item in thread:
+        when = _when(item.get("created_at"))
+
+        if item.get("kind") == "approval":
+            decision = str(item.get("decision") or "")
+            label = "Approved" if decision == "approved" else "Denied"
+            note = str(item.get("note") or "")
+            note_html = (
+                f'<div class="msg-note">Note: {escape(note)}</div>'
+                if note
+                else ""
+            )
+            rows.append(
+                f'<div class="msg approval {escape(decision)}">'
+                f'<div class="msg-head">'
+                f'<span class="chip {escape(decision)}">{label}</span>'
+                f'<span class="msg-meta">{escape(when)}</span></div>'
+                f'<div class="msg-body">'
+                f'{escape(item.get("step_title") or "Step")}</div>'
+                f"{note_html}"
+                f'<div class="msg-meta">By '
+                f'{escape(item.get("approver_email") or "unknown")}</div>'
+                f"</div>"
+            )
+            continue
+
+        role = str(item.get("role") or "user")
+        author = str(item.get("author_email") or "")
+        meta = when + (f" | {author}" if author else "")
+        rows.append(
+            f'<div class="msg {escape(role)}">'
+            f'<div class="msg-head">'
+            f'<span class="msg-role">{escape(role)}</span>'
+            f'<span class="msg-meta">{escape(meta)}</span></div>'
+            f'<div class="msg-body">{escape(item.get("body") or "")}</div>'
+            f"</div>"
+        )
+
+    return '<div class="chat-thread">' + "".join(rows) + "</div>"
+
+
+def _pending_html(
+    run_id: str, csrf: str, pending_steps: list[dict[str, Any]]
+) -> str:
+    if not pending_steps:
+        return '<p class="muted">No steps waiting for approval.</p>'
+
+    blocks = []
+    for step in pending_steps:
+        detail = str(step.get("detail") or "")
+        detail_html = (
+            f'<p class="muted" style="margin: 6px 0 0;">{escape(detail)}</p>'
+            if detail
+            else ""
+        )
+        blocks.append(
+            f'<div class="step">'
+            f'<div class="step-title">'
+            f'{escape(step.get("title") or "Pending step")}</div>'
+            f"{detail_html}"
+            f'<form method="post" action="/dashboard/'
+            f'{escape(run_id)}/approve" class="approval-form">'
+            f'<input type="hidden" name="csrf" value="{escape(csrf)}">'
+            f'<input type="hidden" name="step_id" '
+            f'value="{escape(step.get("id") or "")}">'
+            f'<label class="field"><span>Note (optional)</span>'
+            f'<input type="text" name="note" maxlength="500" '
+            f'placeholder="Why this decision?"></label>'
+            f'<div class="actions" style="margin-top: 0;">'
+            f'<button class="btn small" type="submit" name="decision" '
+            f'value="approve">Approve</button>'
+            f'<button class="btn small ghost" type="submit" name="decision" '
+            f'value="deny">Deny</button>'
+            f"</div></form></div>"
+        )
+    return "".join(blocks)
+
+
+def _conversation_html(
+    run_id: str,
+    csrf: str,
+    thread: list[dict[str, Any]],
+    pending_steps: list[dict[str, Any]],
+) -> str:
+    return (
+        '<div id="chat">'
+        f"{_thread_html(thread)}"
+        f'<form method="post" action="/dashboard/{escape(run_id)}/chat" '
+        f'class="chat-form">'
+        f'<input type="hidden" name="csrf" value="{escape(csrf)}">'
+        f'<label class="field"><span>Message</span>'
+        f'<textarea name="body" rows="3" maxlength="4000" required '
+        f'placeholder="Ask the agent, or leave a note about this run.">'
+        f"</textarea></label>"
+        f'<div class="actions" style="margin-top: 0;">'
+        f'<button class="btn" type="submit">Send</button></div></form>'
+        f"</div>"
+        f'<h3 style="margin: 18px 0 8px;">Pending approvals</h3>'
+        f"{_pending_html(run_id, csrf, pending_steps)}"
+    )
+
+
 def page_run_detail(
-    user: dict[str, Any], run: dict[str, Any], csrf: str
+    user: dict[str, Any],
+    run: dict[str, Any],
+    csrf: str,
+    thread: list[dict[str, Any]] | None = None,
+    pending_steps: list[dict[str, Any]] | None = None,
 ) -> str:
     status = run["status"]
     label = STATUS_LABELS.get(status, status)
@@ -724,6 +891,14 @@ def page_run_detail(
 </section>
 <div class="actions">{''.join(actions)}</div>
 <div class="stats">{stats_html}</div>
+
+<h2 class="section-title">Conversation</h2>
+{_conversation_html(
+    run["id"],
+    csrf,
+    thread or [],
+    pending_steps or [],
+)}
 
 <h2 class="section-title">Findings</h2>
 {cards}

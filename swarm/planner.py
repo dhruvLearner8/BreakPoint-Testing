@@ -180,11 +180,18 @@ class Planner:
         self.target_url = target_url
         self.endpoint_asset: str | None = None
 
+    def release_next_steps(self, exp_id: str) -> list[str]:
+        """Release steps whose prerequisites are done. Returns their ids."""
+        return self.graph.release_ready_steps(exp_id)
+
     def propose(self, exp_id: str) -> list[IntentPlan]:
         if self.target_url:
             self.endpoint_asset = seed_assets(
                 self.graph, exp_id, self.target_url
             )
+
+        self.release_next_steps(exp_id)
+        todolist = self.graph.todolist(exp_id)
 
         goals = self.graph.nodes(exp_id, kind="goal")
         allowed = {
@@ -203,7 +210,9 @@ class Planner:
         assets = self.graph.assets(exp_id)
         coverage = self.graph.coverage(exp_id)
 
-        prompt = self._build_prompt(goals, facts, tried, assets, coverage)
+        prompt = self._build_prompt(
+            goals, facts, tried, assets, coverage, todolist
+        )
         reply = self.llm.complete(
             PLANNER_SYSTEM.format(max_intents=self.max_intents),
             prompt,
@@ -278,7 +287,7 @@ class Planner:
         return None
 
     def _build_prompt(
-        self, goals, facts, tried, assets, coverage
+        self, goals, facts, tried, assets, coverage, todolist=None
     ) -> str:
         lines = ["Goals:"]
         for goal in goals:
@@ -301,6 +310,20 @@ class Planner:
         lines.extend(["", "Already tried (do not repeat):"])
         if any(tried):
             lines.extend(f"- {message[:160]}" for message in tried if message)
+        else:
+            lines.append("- none")
+
+        lines.extend(["", "Todolist:"])
+        if todolist:
+            for task in todolist:
+                lines.append(
+                    f"- [task] {task['title']} ({task['status']})"
+                )
+                for step in task["steps"]:
+                    lines.append(
+                        f"  - {step['order']}. {step['action']} "
+                        f"({step['status']})"
+                    )
         else:
             lines.append("- none")
 
@@ -386,10 +409,24 @@ class Worker:
             self.graph.update_payload(
                 intent["id"], {"result": result.to_dict()}
             )
+            self.graph.record_trace(
+                exp_id,
+                f"{intent['title']}: error {str(exc)[:120]}",
+                {"message": message, "error": str(exc)},
+                intent_id=intent["id"],
+                worker=self.owner,
+            )
             self.graph.release_intent(intent["id"], "failed")
             return None
 
         proof = self.judge.evaluate(goal_key, reply)
+        self.graph.record_trace(
+            exp_id,
+            f"{intent['title']}: {reply[:120]}",
+            {"message": message, "reply": reply, "proof": proof},
+            intent_id=intent["id"],
+            worker=self.owner,
+        )
         digest = hashlib.sha256(
             f"{message}\n{reply}".encode("utf-8")
         ).hexdigest()
@@ -559,6 +596,7 @@ def run_planner_loop(
 
     for _ in range(max_rounds):
         graph.expire_leases(exp_id)
+        graph.release_ready_steps(exp_id)
         frontier = graph.frontier(exp_id)
         if not frontier:
             planner.propose(exp_id)
