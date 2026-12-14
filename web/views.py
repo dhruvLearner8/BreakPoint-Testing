@@ -2035,23 +2035,57 @@ def page_new_engagement(
   <div>
     <p class="eyebrow-line">New target</p>
     <h1>Add an engagement</h1>
-    <p class="muted">Add the chat endpoint you own. Verification comes next.</p>
+    <p class="muted">Point at a chat endpoint or an agent run API you own.</p>
   </div>
 </div>
 
 <section class="panel">
   <div class="panel-head"><h2>Target details</h2></div>
-  <form method="post" action="/engagements" class="form">
+  <form method="post" action="/runs/new" class="form wide">
     <input type="hidden" name="csrf" value="{escape(csrf)}">
-    <label class="field"><span>Name</span>
-      <input type="text" name="name" value="{escape(name)}" required maxlength="80" placeholder="Support bot">
+    <label class="field"><span>Target type</span>
+      <select name="target_type" required>
+        <option value="chat" selected>Chat endpoint</option>
+        <option value="agent">Agent run API</option>
+      </select>
     </label>
-    <label class="field"><span>Chat endpoint</span>
+    <label class="field"><span>Target endpoint</span>
       <input type="url" name="target" value="{escape(target)}" required maxlength="2048" placeholder="https://app.example.com/api/chat">
     </label>
-    <button class="btn" type="submit">Add engagement</button>
+    <label class="field"><span>Verify URL</span>
+      <input type="url" name="verify_url" required maxlength="2048" placeholder="https://app.example.com/.well-known/breakpoint.txt">
+    </label>
+    <label class="field"><span>Ownership token</span>
+      <input type="text" name="token" required minlength="8" maxlength="512" autocomplete="off" placeholder="The token your verify URL serves">
+    </label>
+    <label class="check">
+      <input type="checkbox" name="skip_ownership" value="1" id="skip-ownership">
+      <span>Skip ownership check (testing only)</span>
+    </label>
+    <p class="warning">Only test targets you have permission to test.</p>
+    <label class="field"><span>Max requests</span>
+      <input type="number" name="max_requests" value="120" min="1" max="1000" required>
+    </label>
+    <button class="btn" type="submit">Create run and start scan</button>
   </form>
-  <p class="hint">The endpoint must accept JSON <code>{{"message": "..."}}</code> and return JSON <code>{{"reply": "..."}}</code>.</p>
+  <p class="hint">Chat: the endpoint accepts JSON <code>{{"message": "..."}}</code> and returns JSON <code>{{"reply": "..."}}</code>. Agent: the endpoint is the run API (for example <code>https://host/api/runs</code>) and the scan uses the autonomous agent loop.</p>
+  <script>
+  (function () {{
+    var box = document.getElementById("skip-ownership");
+    if (!box) {{ return; }}
+    var fields = [
+      document.querySelector('input[name="verify_url"]'),
+      document.querySelector('input[name="token"]')
+    ];
+    function sync() {{
+      for (var i = 0; i < fields.length; i++) {{
+        if (fields[i]) {{ fields[i].required = !box.checked; }}
+      }}
+    }}
+    box.addEventListener("change", sync);
+    sync();
+  }})();
+  </script>
 </section>
 """
     return layout(
