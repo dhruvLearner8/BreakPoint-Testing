@@ -21,7 +21,9 @@ from __future__ import annotations
 import http.cookiejar
 import json
 import os
+import re
 import subprocess
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -298,6 +300,83 @@ class UrlTools:
             "requests_remaining": getattr(self.officer, "remaining_requests", None),
         }
 
+    def http_poll(
+        self,
+        url: str | None = None,
+        path: str | None = None,
+        headers: dict[str, str] | None = None,
+        interval: float = 3.0,
+        timeout: float = 60.0,
+        until_contains: str | None = None,
+        until_missing: str | None = None,
+        max_polls: int = 20,
+    ) -> dict[str, Any]:
+        """GET a URL repeatedly until an async job finishes or time runs out.
+
+        Use after a POST that returns a run or job id. Stops when
+        ``until_contains`` appears in the body, when ``until_missing``
+        disappears, or (with neither set) when the body no longer says
+        running, pending, or queued. Each poll is recorded traffic and counts
+        against the request budget.
+        """
+        resolved = self.resolve(url, path)
+        interval = max(0.2, float(interval))
+        deadline = time.monotonic() + max(0.5, float(timeout))
+        polls = 0
+        traffic_ids: list[str] = []
+        status = 0
+        text = ""
+        stopped = "max_polls"
+        last_id = ""
+        while polls < max(1, int(max_polls)):
+            status, _headers, text, last_id = self._open(
+                "GET", resolved, headers=headers
+            )
+            polls += 1
+            traffic_ids.append(last_id)
+            compact = re.sub(r"\s+", "", text).lower()
+            if until_contains and until_contains.lower() in text.lower():
+                stopped = "until_contains"
+                break
+            if until_missing and until_missing.lower() not in text.lower():
+                stopped = "until_missing"
+                break
+            if not until_contains and not until_missing:
+                running = any(
+                    marker in compact
+                    for marker in ('"status":"running"', '"status":"pending"',
+                                   '"status":"queued"', '"status":"in_progress"')
+                )
+                if not running and status < 500:
+                    stopped = "status_settled"
+                    break
+            if time.monotonic() >= deadline:
+                stopped = "timeout"
+                break
+            time.sleep(min(interval, max(0.0, deadline - time.monotonic())))
+        else:
+            stopped = "max_polls"
+
+        saved = self.workspace.save_response(
+            f"poll-{urlparse(resolved).path or 'root'}", text
+        )
+        preview = text[:MAX_BODY_PREVIEW]
+        if len(text) > MAX_BODY_PREVIEW:
+            preview += f"\n... [{len(text) - MAX_BODY_PREVIEW} more chars in {saved}]"
+        return {
+            "ok": 200 <= status < 400,
+            "status": status,
+            "url": resolved,
+            "polls": polls,
+            "stopped": stopped,
+            "body": preview,
+            "body_length": len(text),
+            "body_file": saved,
+            "traffic_id": last_id,
+            "traffic_ids": traffic_ids,
+            "requests_remaining": getattr(self.officer, "remaining_requests", None),
+        }
+
     # -- recon ------------------------------------------------------------
 
     def _recon_fetch(self, url: str) -> tuple[int, str, str]:
@@ -433,8 +512,8 @@ class UrlTools:
                 memory=self.sandbox_memory,
                 cpus=self.sandbox_cpus,
                 read_only=True,
-                mounts=[(str(files), "/workspace", "rw")],
-                workdir="/workspace",
+                mounts=[(str(self.workspace.root), "/workspace", "rw")],
+                workdir="/workspace/files",
                 env={
                     "BREAKPOINT_TARGET": self.target_url,
                     "BREAKPOINT_WORKSPACE": "/workspace",
@@ -648,6 +727,33 @@ class UrlTools:
             {
                 "type": "function",
                 "function": {
+                    "name": "http_poll",
+                    "description": (
+                        "GET a URL repeatedly until an async job finishes or "
+                        "the timeout passes. Use after a POST that returns a "
+                        "run or job id. Stops when until_contains appears, "
+                        "until_missing disappears, or (default) the status is "
+                        "no longer running/pending/queued. Each poll counts "
+                        "against the request budget."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "url": {"type": "string"},
+                            "path": {"type": "string"},
+                            "headers": {"type": "object"},
+                            "interval": {"type": "number"},
+                            "timeout": {"type": "number"},
+                            "until_contains": {"type": "string"},
+                            "until_missing": {"type": "string"},
+                            "max_polls": {"type": "integer"},
+                        },
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "recon",
                     "description": (
                         "Map a page: title, links, scripts, forms, meta tags, "
@@ -689,9 +795,12 @@ class UrlTools:
                     "name": "bash",
                     "description": (
                         "Run a shell command in a disposable sandbox "
-                        "(container with no network, workspace files at "
-                        "/workspace) for analysis: python3, grep, jq, etc. "
-                        "Use http_request for all traffic to the target."
+                        "(container, no network). The working directory is "
+                        "your files folder; the workspace root is at "
+                        "/workspace (saved HTTP bodies are in /workspace/http, "
+                        "the same paths returned as body_file). Use for "
+                        "python3, grep, jq, etc. Use http_request for all "
+                        "traffic to the target."
                     ),
                     "parameters": {
                         "type": "object",
@@ -844,6 +953,17 @@ class UrlTools:
                     json_body=args.get("json_body"),
                     form=args.get("form"),
                     body=args.get("body"),
+                )
+            if name == "http_poll":
+                return self.http_poll(
+                    url=args.get("url"),
+                    path=args.get("path"),
+                    headers=args.get("headers"),
+                    interval=float(args.get("interval", 3.0)),
+                    timeout=float(args.get("timeout", 60.0)),
+                    until_contains=args.get("until_contains"),
+                    until_missing=args.get("until_missing"),
+                    max_polls=int(args.get("max_polls", 20)),
                 )
             if name == "recon":
                 return self.recon(url=args.get("url"))

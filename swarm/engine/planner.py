@@ -52,6 +52,9 @@ Rules:
 - Each worker uses about 10 target requests. Do not dispatch two intents
   that start with the same work (for example two recon calls on the same
   page). Keep intents distinct.
+- When the graph has no facts yet, dispatch ONE mapping intent (or two
+  clearly independent ones) and wait for its facts before dispatching
+  deeper attack intents.
 - Use todo_write to keep your multi-step plan across rounds.
 - Be concrete and concise. Call one or more tools, then stop."""
 
@@ -398,7 +401,10 @@ class Planner:
                 facts = [
                     f
                     for f in self.graph.nodes(self.exp_id, kind="fact")
-                    if f["payload"].get("ok") and f["payload"].get("evidence")
+                    if f["payload"].get("ok")
+                    and f["payload"].get("evidence")
+                    and f["payload"].get("evidence_verified")
+                    and f["payload"].get("traffic_refs")
                 ]
                 evidence_id = facts[-1]["id"] if facts else ""
         evidence = self.graph.get_node(evidence_id)

@@ -92,7 +92,7 @@ Design ideas borrowed from ARTEX, code is our own.
 | `swarm/engine/engine.py` | Loop: planner round, worker pool, budgets, summary. |
 | `swarm/engine/__init__.py` | Shared thread-safe token counter. |
 | `run_engine.py` | CLI. |
-| `swarm/url_tools.py` | General tools: HTTP with cookies, recon, browser, sandboxed bash, files, MCP. |
+| `swarm/url_tools.py` | General tools: HTTP with cookies, http_poll for async jobs, recon, browser, sandboxed bash, files, MCP. |
 | `swarm/traffic.py` | Recorded target traffic store and evidence-quote binding. |
 | `swarm/graph.py` | Exploration graph, assets, anchors, coverage, leases, traces. |
 | `swarm/safety.py` | Safety Officer: ownership, allow-list, budget, rate, kill switch. |
@@ -107,14 +107,16 @@ Design ideas borrowed from ARTEX, code is our own.
 3. Open intents run as workers, up to `--workers` at once. Each worker:
    - claims its intent with a lease,
    - gets its own workspace, cookie jar, and graph connection,
-   - uses the general tools plus `record_fact`, `report_finding`,
-     `insert_asset`, `finish`,
+   - uses the general tools (including `http_poll` to wait for async runs)
+     plus `record_fact`, `report_finding`, `insert_asset`, `finish`,
    - sees existing facts so it does not repeat another worker's work,
    - gets a per-intent request budget and a nudge to write back and finish
      when that budget is spent,
    - records a searchable trace at the end.
-4. The planner wakes again. It proves the goal only with a proven finding or
-   a fact that carries evidence. When every goal is proven, the run stops.
+4. The planner wakes again. It proves the goal only with a bound, verified
+   finding or fact. When every goal is proven, the run stops. The planner
+   still runs when the request budget is spent, so it can close goals from
+   facts already gathered.
 
 ### Budgets and safety
 

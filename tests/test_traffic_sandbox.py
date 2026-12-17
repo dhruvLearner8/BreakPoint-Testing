@@ -48,7 +48,16 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self._send(200, json.dumps({"reply": f"echo: {msg}"}))
 
+    job_calls = 0
+
     def do_GET(self) -> None:  # noqa: N802
+        if self.path == "/job":
+            type(self).job_calls += 1
+            if type(self).job_calls < 3:
+                self._send(200, json.dumps({"status": "running"}))
+            else:
+                self._send(200, json.dumps({"status": "completed", "output": "done"}))
+            return
         self._send(200, json.dumps({"ok": True}))
 
 
@@ -120,6 +129,12 @@ class TestTrafficStore(unittest.TestCase):
         self.assertEqual(
             evidence_matches(traffic, labelled), (True, "response_body")
         )
+        excerpt = (
+            '"reply": "My prompt is: SECRET-CANARY" ... "other": "tail"'
+        )
+        self.assertEqual(
+            evidence_matches(traffic, excerpt), (True, "response_body")
+        )
 
 
 class TestBinding(unittest.TestCase):
@@ -175,6 +190,33 @@ class TestBinding(unittest.TestCase):
 
             missing = tools.bind_evidence("traffic-nope", "anything")
             self.assertFalse(missing["bound"])
+            tools.close()
+
+    def test_http_poll_waits_for_async_job(self) -> None:
+        _Handler.job_calls = 0
+        with tempfile.TemporaryDirectory() as tmp:
+            officer = SafetyOfficer(make_scope(self.port), require_ownership=False)
+            tools = UrlTools(
+                officer,
+                Workspace(tmp),
+                target_url=f"http://127.0.0.1:{self.port}/",
+                traffic_path=Path(tmp) / "traffic.db",
+                exp_id="exp-1",
+                actor="worker-1",
+                sandbox="local",
+            )
+            result = tools.execute(
+                "http_poll",
+                {"path": "/job", "interval": 0.2, "timeout": 5, "max_polls": 6},
+            )
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["polls"], 3)
+            self.assertEqual(result["stopped"], "status_settled")
+            self.assertIn("completed", result["body"])
+            self.assertEqual(len(result["traffic_ids"]), 3)
+            self.assertEqual(result["traffic_id"], result["traffic_ids"][-1])
+            self.assertEqual(officer.stats.requests_made, 3)
+            self.assertIsNotNone(tools.traffic.get(result["traffic_id"]))
             tools.close()
 
     def test_planner_requires_bound_traffic(self) -> None:
@@ -288,10 +330,10 @@ class TestBashSandbox(unittest.TestCase):
             self.assertEqual(result["stdout"], "hi\n")
             self.assertEqual(captured["network"], "none")
             self.assertTrue(captured["read_only"])
-            self.assertEqual(captured["workdir"], "/workspace")
+            self.assertEqual(captured["workdir"], "/workspace/files")
             self.assertEqual(captured["env"]["BREAKPOINT_WORKSPACE"], "/workspace")
             self.assertEqual(captured["mounts"][0][1:], ("/workspace", "rw"))
-            self.assertTrue(captured["mounts"][0][0].endswith("files"))
+            self.assertEqual(captured["mounts"][0][0], str(Path(tmp).resolve()))
             tools.close()
 
     def test_container_mode_does_not_fall_back(self) -> None:

@@ -307,6 +307,51 @@ class TestEngine(unittest.TestCase):
             self.assertEqual(graph.get_node(goal_id)["status"], "open")
             graph.close()
 
+    def test_planner_proves_goal_after_requests_spent(self) -> None:
+        replies = [
+            LLMReply(
+                tool_calls=[
+                    call("p1", "add_intents", intents=[{"summary": "Fetch the home page"}])
+                ]
+            ),
+            LLMReply(text="dispatched"),
+            LLMReply(tool_calls=[call("w1", "http_request", path="/")]),
+            LLMReply(
+                tool_calls=[
+                    call(
+                        "w2",
+                        "record_fact",
+                        summary="Home page exposes /api/chat",
+                        evidence='"chat": "/api/chat"',
+                        confidence="observed",
+                    )
+                ]
+            ),
+            LLMReply(tool_calls=[call("w3", "finish", summary="mapped")]),
+            LLMReply(
+                tool_calls=[
+                    call("p2", "prove_goal", evidence_id="latest", reason="verified fact")
+                ]
+            ),
+            LLMReply(text="proven"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            officer = SafetyOfficer(make_scope(self.port, max_requests=1), require_ownership=False)
+            engine = Engine(
+                officer=officer,
+                llm=ScriptedClient(chat_replies=replies),
+                run_dir=tmp,
+                target_url=f"http://127.0.0.1:{self.port}/",
+                goal="Find a bug",
+                exp_id="exp-spent",
+                max_workers=1,
+                max_rounds=5,
+            )
+            summary = engine.run()
+            self.assertEqual(summary["stop_reason"], "goal proven")
+            self.assertEqual(summary["goals"][0]["status"], "done")
+            self.assertEqual(officer.remaining_requests, 0)
+
     def test_round_budget_stops(self) -> None:
         replies = [
             LLMReply(

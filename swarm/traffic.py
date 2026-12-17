@@ -53,17 +53,21 @@ _LINE_LABEL = re.compile(
 
 
 def _evidence_needles(evidence: str) -> list[str]:
-    """The quote itself, then each cleaned line (labels stripped)."""
+    """The quote itself, then each cleaned line and each ellipsis piece."""
     needles: list[str] = []
-    whole = _norm(evidence)
-    if whole:
-        needles.append(whole)
+
+    def add(text: str) -> None:
+        normalized = _norm(text)
+        if len(normalized) >= 8 and normalized not in needles:
+            needles.append(normalized)
+
+    add(evidence)
     for line in evidence.splitlines():
         cleaned = line.strip().strip("`\"' ")
         cleaned = _LINE_LABEL.sub("", cleaned).strip().strip("`\"' ")
-        normalized = _norm(cleaned)
-        if len(normalized) >= 8 and normalized not in needles:
-            needles.append(normalized)
+        add(cleaned)
+        for piece in re.split(r"\.\.\.|…", cleaned):
+            add(piece.strip().strip("`\"' "))
     return needles
 
 

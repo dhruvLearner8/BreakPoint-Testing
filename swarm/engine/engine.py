@@ -35,7 +35,7 @@ DEFAULT_MAX_ROUNDS = 10
 DEFAULT_MAX_WORKERS = 2
 DEFAULT_WORKER_TURNS = 16
 DEFAULT_WORKER_SECONDS = 300.0
-DEFAULT_MAX_TOKENS = 1_500_000
+DEFAULT_MAX_TOKENS = 2_500_000
 DEFAULT_MAX_SECONDS = 3600.0
 
 
@@ -188,14 +188,15 @@ class Engine:
             self.officer.check_kill_switch()
         except SafetyStop as exc:
             return str(exc)
-        remaining = getattr(self.officer, "remaining_requests", None)
-        if remaining is not None and remaining <= 0:
-            return "request budget exhausted"
         if self.elapsed() >= self.max_seconds:
             return "time limit reached"
         if self.usage.total >= self.max_tokens:
             return "token budget exhausted"
         return ""
+
+    def _requests_left(self) -> int | None:
+        remaining = getattr(self.officer, "remaining_requests", None)
+        return remaining if isinstance(remaining, int) else None
 
     def _all_goals_done(self, graph: ExplorationGraph) -> bool:
         goals = graph.nodes(self.exp_id, kind="goal")
@@ -303,11 +304,19 @@ class Engine:
                     self.stop_reason = plan["finish_reason"] or "planner finished"
                     break
 
+                if self._all_goals_done(graph):
+                    self.stop_reason = "goal proven"
+                    break
+
                 open_intents = [
                     node
                     for node in graph.nodes(self.exp_id, kind="intent")
                     if node["status"] in ("open", "queued")
                 ]
+                left = self._requests_left()
+                if open_intents and left is not None and left <= 0:
+                    self.stop_reason = "request budget exhausted"
+                    break
                 if open_intents:
                     results = self._run_workers(open_intents)
                     self._say(
