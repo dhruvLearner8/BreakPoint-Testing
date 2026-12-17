@@ -12,8 +12,9 @@ import os
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from .http import build_opener
 
@@ -47,15 +48,49 @@ class LLMError(RuntimeError):
 
 
 @dataclass
+class ToolCall:
+    """One tool call requested by the model."""
+
+    id: str
+    name: str
+    arguments: dict[str, Any] = field(default_factory=dict)
+    raw_arguments: str = ""
+
+
+@dataclass
 class LLMReply:
-    text: str
+    text: str = ""
     input_tokens: int = 0
     output_tokens: int = 0
+    tool_calls: list[ToolCall] = field(default_factory=list)
 
 
 class LLMClient:
     def complete(self, system: str, prompt: str, max_tokens: int = 1024) -> LLMReply:
         raise NotImplementedError
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        max_tokens: int = 1024,
+    ) -> LLMReply:
+        """Multi-turn call with optional tool schemas.
+
+        The base version flattens messages into one prompt so simple
+        scripted clients keep working. Providers override it.
+        """
+        system = "\n".join(
+            str(m.get("content", ""))
+            for m in messages
+            if m.get("role") == "system"
+        )
+        prompt = "\n".join(
+            f"{m.get('role')}: {m.get('content', '')}"
+            for m in messages
+            if m.get("role") != "system"
+        )
+        return self.complete(system, prompt, max_tokens=max_tokens)
 
 
 class DeepSeekClient(LLMClient):
@@ -80,16 +115,74 @@ class DeepSeekClient(LLMClient):
         self.timeout = timeout
 
     def complete(self, system: str, prompt: str, max_tokens: int = 1024) -> LLMReply:
-        body = {
+        return self.chat(
+            [
+                {"role": "system", "content": system},
+                {"role": "user", "content": prompt},
+            ],
+            max_tokens=max_tokens,
+        )
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        max_tokens: int = 1024,
+    ) -> LLMReply:
+        body: dict[str, Any] = {
             "model": self.model,
             "max_tokens": max_tokens,
             "temperature": 0,
             "stream": False,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": prompt},
-            ],
+            "messages": messages,
         }
+        if tools:
+            body["tools"] = tools
+            body["tool_choice"] = "auto"
+        payload = self._post(body)
+
+        choices = payload.get("choices", [])
+        text = ""
+        tool_calls: list[ToolCall] = []
+        if choices and isinstance(choices[0], dict):
+            message = choices[0].get("message", {}) or {}
+            text = message.get("content", "") or ""
+            for index, call in enumerate(message.get("tool_calls") or []):
+                if not isinstance(call, dict):
+                    continue
+                function = call.get("function") or {}
+                name = str(function.get("name", ""))
+                raw = function.get("arguments", "")
+                if isinstance(raw, dict):
+                    arguments = raw
+                    raw_text = json.dumps(raw)
+                else:
+                    raw_text = str(raw or "")
+                    try:
+                        parsed = json.loads(raw_text) if raw_text.strip() else {}
+                    except json.JSONDecodeError:
+                        parsed = {}
+                    arguments = parsed if isinstance(parsed, dict) else {}
+                if not name:
+                    continue
+                tool_calls.append(
+                    ToolCall(
+                        id=str(call.get("id") or f"call_{index}"),
+                        name=name,
+                        arguments=arguments,
+                        raw_arguments=raw_text,
+                    )
+                )
+
+        usage = payload.get("usage", {}) or {}
+        return LLMReply(
+            text=text,
+            input_tokens=int(usage.get("prompt_tokens", 0)),
+            output_tokens=int(usage.get("completion_tokens", 0)),
+            tool_calls=tool_calls,
+        )
+
+    def _post(self, body: dict[str, Any]) -> dict[str, Any]:
         data = json.dumps(body).encode("utf-8")
         headers = {
             "content-type": "application/json",
@@ -124,27 +217,23 @@ class DeepSeekClient(LLMClient):
 
         if payload is None:
             raise last_error or LLMError("LLM call failed.")
-
-        choices = payload.get("choices", [])
-        text = ""
-        if choices and isinstance(choices[0], dict):
-            message = choices[0].get("message", {})
-            text = message.get("content", "") or ""
-
-        usage = payload.get("usage", {})
-        return LLMReply(
-            text=text,
-            input_tokens=int(usage.get("prompt_tokens", 0)),
-            output_tokens=int(usage.get("completion_tokens", 0)),
-        )
+        if not isinstance(payload, dict):
+            raise LLMError("LLM returned a non-object response.")
+        return payload
 
 
 class ScriptedClient(LLMClient):
     """Returns canned replies in order. For tests and offline demos."""
 
-    def __init__(self, replies: list[str] | None = None) -> None:
+    def __init__(
+        self,
+        replies: list[str] | None = None,
+        chat_replies: list[LLMReply] | None = None,
+    ) -> None:
         self.replies = list(replies or [])
+        self.chat_replies = list(chat_replies or [])
         self.calls: list[tuple[str, str]] = []
+        self.chat_calls: list[dict[str, Any]] = []
         self.exhausted = False
 
     def complete(self, system: str, prompt: str, max_tokens: int = 1024) -> LLMReply:
@@ -153,3 +242,14 @@ class ScriptedClient(LLMClient):
             self.exhausted = True
             return LLMReply(text="[]")
         return LLMReply(text=self.replies.pop(0))
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        max_tokens: int = 1024,
+    ) -> LLMReply:
+        self.chat_calls.append({"messages": messages, "tools": tools})
+        if self.chat_replies:
+            return self.chat_replies.pop(0)
+        return self.complete("", "", max_tokens=max_tokens)

@@ -133,12 +133,13 @@ def _origin(url: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
-def recon(url: str, timeout: float = 8.0) -> ReconReport:
+def recon(url: str, timeout: float = 8.0, fetcher=None) -> ReconReport:
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("Use an http or https URL.")
 
-    status, content_type, body = fetch(url, timeout)
+    fetch_one = fetcher or (lambda target: fetch(target, timeout))
+    status, content_type, body = fetch_one(url)
     parser = _Parser()
     if "html" in content_type.lower() or "<html" in body.lower():
         try:
@@ -158,7 +159,7 @@ def recon(url: str, timeout: float = 8.0) -> ReconReport:
 
     origin = _origin(url)
     for path in ("/robots.txt", "/sitemap.xml"):
-        code, _, text = fetch(origin + path, timeout)
+        code, _, text = fetch_one(origin + path)
         if code == 200:
             if path == "/robots.txt":
                 report.robots = text[:4000]
@@ -166,7 +167,7 @@ def recon(url: str, timeout: float = 8.0) -> ReconReport:
                 report.sitemap = text[:4000]
 
     for path in COMMON_API_PATHS:
-        code, _, text = fetch(origin + path, timeout)
+        code, _, text = fetch_one(origin + path)
         if not code or code == 404:
             continue
         if text and text == body:

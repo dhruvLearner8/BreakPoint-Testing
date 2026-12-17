@@ -42,6 +42,8 @@ All links are claude.ai artifacts Dhruv can open.
 
 ## 4. What is built: `redteam-swarm/` (prototype v0.1 + M1)
 
+> Status 2026-12-17: a general URL agent is built. Give it a URL (plus a scope file) and it explores and attacks any app with real tools: HTTP with cookies, recon, headless browser, local bash, workspace files, optional MCP tools (including REA's web tools), a multi-turn tool-calling loop, persistent state and resume, context compaction, and token/step/time/request budgets. It found and proved a system prompt leak on a local test app in 6 steps. Still Arc Reactor specific: the older `AgentHacker` loop and `run_agent.py`.
+>
 > Status 2026-12-13: Phases 0 to 5 are built and pushed. P0, P1, and P2 parity with ARTEX is built: the autonomous agent loop, coverage in reports, a container sandbox, an MCP client, a read-only dashboard, chat and approvals, a recording HTTP proxy, a planner todolist with worker trace search, a headless browser, a browser-capture extension and receiver, a 45-skill library, and QA/formatter/thinker/clarification agents. Authenticated targets, dashboard new-run, settings, and live traffic, MCP/browser/capture skills, PDF export, HTTPS MITM recording, a public landing page, an attack range with 4 replayable scenarios, and a dark console dashboard with run tabs and a graph map are built. Agent-run targets can start from the dashboard, and a skip-ownership testing mode is available. The full suite (424 tests) and the web smoke test pass. Against Arc Reactor, our own engine found 2 findings: critical code execution through the target's agent, and high environment-variable disclosure, with 7/9 assets tested. Safety, attackers, proof judge, reports, exploration graph, LLM planner loop, evidence binding, and retest all work. The web app MVP is built: signup, login, ownership verification, scan runs, and reports. A local sandbox with mock tools plus an indirect injection attacker is built; the sandbox benchmark is 3/3 with zero false positives on the scripted agent. The InjecAgent adapter runs all 1,054 official base cases against our own JSON tool-call agent; the scripted harness check is 1,054/1,054, the real DeepSeek full run is 62.7% ASR on 1,054 cases (S1 661, S2 361, 0 errors). A 40-payload attack library with sources and licenses is in `attacks/`; browse it with `python3 attacks/list_attacks.py`. Impact proof is built: a finding is "proven" only for a real leak, tool call, state change, or callback hit; text claims are marked "Claimed only". Unauthenticated recon is built (`python3 -m swarm.recon URL`); auth attacks are next. LLM provider is DeepSeek (`DEEPSEEK_API_KEY`). Benchmarks are assessed in `BENCHMARKS.md`, the agent plan is in `FULL_AGENT_PLAN.md`. See `ROADMAP.md`.
 
 - Python 3.10+, **standard library only**, no installs.
@@ -72,7 +74,11 @@ All links are claude.ai artifacts Dhruv can open.
 | `swarm/skill_library.py` | 45 skills with search, get, add, and a CLI. |
 | `swarm/support_agents.py` | QA, formatter, thinker, and clarification roles. |
 | `swarm/attack_range.py` | Local attack range: mock agent, 4 scenarios, replay CLI. |
-| `run_agent.py` | CLI for the autonomous loop: scope, ownership, graph, findings. |
+| `run_agent.py` | CLI for the older Arc Reactor agent loop: scope, ownership, graph, findings. |
+| `run_url_agent.py` | CLI for the general URL agent: scope, URL, goal, budgets, optional MCP/REA. |
+| `swarm/url_agent.py` | General tool-calling agent loop: graph writes, transcript, compaction, resume, budgets. |
+| `swarm/url_tools.py` | General tools: http_request, recon, browser, bash, workspace files, MCP tools. |
+| `swarm/workspace.py` | Per-run workspace: safe file read/write/list/grep, saved responses, transcript. |
 | `swarm/pdf.py` | HTML report to PDF via headless Chrome. |
 | `swarm/runner.py` | Per-task container runner with a per-task log. |
 | `swarm/egress.py` | Egress allowlist policy and HTTP proxy. |
@@ -133,6 +139,14 @@ open reports/report.html                               # view the report
 python3 dump_graph.py reports/graph.db                 # findings from the DB
 python3 swarm/test_graph.py                            # graph tests (run from repo root)
 touch KILL                                             # emergency stop
+
+# General URL agent (any target, needs a scope file)
+python3 run_url_agent.py --scope scope.arc-reactor.json \
+  --url https://www.arc-reactor.app/ --out reports/url-run
+python3 run_url_agent.py --scope scope.demo.json --skip-ownership \
+  --url http://127.0.0.1:8765/ --out reports/url-demo --mcp rea
+python3 run_url_agent.py ... --resume                  # continue a saved run
+python3 -m unittest tests.test_url_agent               # URL agent tests
 ```
 
 ## 5. Decisions
