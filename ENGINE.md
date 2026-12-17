@@ -92,7 +92,8 @@ Design ideas borrowed from ARTEX, code is our own.
 | `swarm/engine/engine.py` | Loop: planner round, worker pool, budgets, summary. |
 | `swarm/engine/__init__.py` | Shared thread-safe token counter. |
 | `run_engine.py` | CLI. |
-| `swarm/url_tools.py` | General tools: HTTP with cookies, recon, browser, bash, files, MCP. |
+| `swarm/url_tools.py` | General tools: HTTP with cookies, recon, browser, sandboxed bash, files, MCP. |
+| `swarm/traffic.py` | Recorded target traffic store and evidence-quote binding. |
 | `swarm/graph.py` | Exploration graph, assets, anchors, coverage, leases, traces. |
 | `swarm/safety.py` | Safety Officer: ownership, allow-list, budget, rate, kill switch. |
 
@@ -123,13 +124,42 @@ Design ideas borrowed from ARTEX, code is our own.
   round, so `--resume` continues a run.
 - Each worker has its own cookie jar and workspace, so sessions and notes
   do not collide.
-- Findings need evidence text; the goal cannot close without it.
+
+### Evidence binding
+
+- Every `http_request` and `browser` call is recorded in `traffic.db`
+  (`swarm/traffic.py`): method, URL, request headers and body, response
+  status, headers, body, response SHA-256, actor, and a stable `traffic_id`.
+- `http_request` and `browser` return the `traffic_id`. A finding or fact
+  binds to one exchange by id (default: the worker's latest exchange).
+- Binding checks the evidence quote against the recorded exchange: response
+  body, response headers, request body, or URL. Multi-line evidence is
+  checked line by line, with labels like `Response:` stripped.
+- A finding is proven only when it is bound to an exchange and the quote
+  matches. A fact can prove a goal only when it is bound and verified too.
+- `prove_goal` refuses an unbound finding or fact, so the goal stays open
+  until the proof is real. The run summary shows the bound `traffic_id` per
+  finding.
+
+### Sandbox for bash
+
+- `bash` runs in a disposable Docker/Podman container by default: no
+  network (`--network none`), read-only root, tmpfs `/tmp`, memory and CPU
+  caps, a timeout, and the worker's workspace files mounted read-write at
+  `/workspace`. The image defaults to `python:3.12-slim` (override with
+  `--sandbox-image` or `BREAKPOINT_SANDBOX_IMAGE`).
+- `--sandbox auto` (default) uses the container when a runtime is usable,
+  else runs on the host and says so in the result (`sandbox: "local"` plus
+  a note). `--sandbox container` never falls back; `--sandbox local` runs
+  on the host.
+- Target requests still go through `http_request`, not bash, because the
+  container has no network.
 
 ### What we still lack vs ARTEX
 
-- Evidence binding to recorded traffic (we save bodies and quotes, not a
-  proxy-bound capture id per finding).
-- A real worker sandbox for bash and code execution (bash runs locally now).
+- A recording proxy for traffic that does not pass through our tools
+  (bash in a container, external clients). Today we record every request
+  the tools make.
 - Cold-graph digests for very long runs (we bound the overview and keep the
   full graph on disk).
 - Triage, retest, and duplicate detection inside the loop.
@@ -141,10 +171,10 @@ Design ideas borrowed from ARTEX, code is our own.
 ```bash
 python3 run_engine.py --scope scope.arc-reactor.json \
   --url https://www.arc-reactor.app/ --out reports/engine-arc \
-  --workers 2 --max-rounds 8 --max-minutes 30
+  --workers 2 --max-rounds 8 --max-minutes 30 --sandbox container
 
 python3 run_engine.py --scope reports/smoke-scope.json \
   --url http://127.0.0.1:8799/ --out reports/engine-smoke --workers 2
 
-python3 -m unittest tests.test_engine
+python3 -m unittest tests.test_engine tests.test_traffic_sandbox
 ```

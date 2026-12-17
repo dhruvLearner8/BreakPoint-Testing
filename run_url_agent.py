@@ -79,6 +79,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Skip the ownership token check (testing only).",
     )
     parser.add_argument(
+        "--sandbox",
+        choices=["auto", "container", "local"],
+        default="auto",
+        help="Where bash runs: container, local, or auto. Default: auto.",
+    )
+    parser.add_argument(
         "--mcp",
         action="append",
         default=[],
@@ -165,6 +171,10 @@ def main(argv: list[str] | None = None) -> int:
         workspace,
         target_url=target_url,
         authenticator=authenticator,
+        traffic_path=out_dir / "traffic.db",
+        exp_id=exp_id,
+        actor="url_agent",
+        sandbox=args.sandbox,
     )
     for spec in args.mcp:
         name, command = parse_mcp(spec)
@@ -224,7 +234,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Findings: {len(summary['findings'])}")
     for finding in summary["findings"]:
         mark = "proven" if finding["proven"] else "claimed only"
-        print(f"  [{finding['severity']}] {finding['title']} ({mark})")
+        refs = finding.get("traffic_refs") or []
+        bound = f", bound {refs[0]}" if refs else ""
+        print(f"  [{finding['severity']}] {finding['title']} ({mark}{bound})")
     print(f"Workspace: {out_dir}")
     return 0
 

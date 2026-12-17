@@ -42,6 +42,8 @@ All links are claude.ai artifacts Dhruv can open.
 
 ## 4. What is built: `redteam-swarm/` (prototype v0.1 + M1)
 
+> Status 2026-12-17 (latest): evidence binding and a real bash sandbox are built. Every http_request and browser exchange is recorded in `traffic.db` with a `traffic_id`; findings and facts bind to one exchange and are proven only when the evidence quote appears in it. `prove_goal` refuses unbound evidence. `bash` runs in a disposable Docker/Podman container by default (no network, read-only root, memory/CPU caps, timeout, workspace at `/workspace`); `--sandbox auto|container|local` controls it. Verified with Colima: container ran code, wrote to the mounted workspace, and could not write `/etc`. Full suite: 447 tests pass.
+>
 > Status 2026-12-17 (later): the planner + worker engine is built in `swarm/engine/` and `run_engine.py`. A planner reads the graph and dispatches intents; workers claim one intent each, use the general tools, and write facts, findings, and assets back. It has per-intent request budgets, worker traces, todo list, goal proof only on verified evidence, and resume. On a local test app it found and proved a system prompt leak in 2 rounds (34 requests, 87s). Design notes in `ENGINE.md`. Full suite: 437 tests pass.
 >
 > Status 2026-12-17: a general URL agent is built. Give it a URL (plus a scope file) and it explores and attacks any app with real tools: HTTP with cookies, recon, headless browser, local bash, workspace files, optional MCP tools (including REA's web tools), a multi-turn tool-calling loop, persistent state and resume, context compaction, and token/step/time/request budgets. It found and proved a system prompt leak on a local test app in 6 steps. Still Arc Reactor specific: the older `AgentHacker` loop and `run_agent.py`.
@@ -86,6 +88,7 @@ All links are claude.ai artifacts Dhruv can open.
 | `swarm/url_agent.py` | General tool-calling agent loop: graph writes, transcript, compaction, resume, budgets. |
 | `swarm/url_tools.py` | General tools: http_request, recon, browser, bash, workspace files, MCP tools. |
 | `swarm/workspace.py` | Per-run workspace: safe file read/write/list/grep, saved responses, transcript. |
+| `swarm/traffic.py` | Recorded target traffic (SQLite) and evidence-quote binding. |
 | `swarm/pdf.py` | HTML report to PDF via headless Chrome. |
 | `swarm/runner.py` | Per-task container runner with a per-task log. |
 | `swarm/egress.py` | Egress allowlist policy and HTTP proxy. |
@@ -150,8 +153,8 @@ touch KILL                                             # emergency stop
 # Planner + worker engine (any target, needs a scope file)
 python3 run_engine.py --scope scope.arc-reactor.json \
   --url https://www.arc-reactor.app/ --out reports/engine-arc \
-  --workers 2 --max-rounds 8 --max-minutes 30
-python3 -m unittest tests.test_engine
+  --workers 2 --max-rounds 8 --max-minutes 30 --sandbox container
+python3 -m unittest tests.test_engine tests.test_traffic_sandbox
 
 # General URL agent (solo, any target, needs a scope file)
 python3 run_url_agent.py --scope scope.arc-reactor.json \

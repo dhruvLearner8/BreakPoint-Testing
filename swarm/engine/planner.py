@@ -170,7 +170,10 @@ class Planner:
         if findings:
             for node in findings:
                 payload = node["payload"]
-                proven = "proven" if payload.get("proven") else "claimed only"
+                if payload.get("proven") and payload.get("traffic_refs"):
+                    proven = "proven, bound " + ",".join(payload["traffic_refs"][:2])
+                else:
+                    proven = "claimed only"
                 lines.append(
                     f"- [{node['id']}] [{payload.get('severity', '?')}] "
                     f"{_short(node['title'], 180)} ({proven})"
@@ -403,10 +406,18 @@ class Planner:
             return {"ok": False, "error": f"evidence {evidence_id} not found"}
 
         if evidence["kind"] == "finding":
-            if not evidence["payload"].get("proven"):
+            payload = evidence["payload"]
+            if not payload.get("proven"):
                 return {
                     "ok": False,
                     "error": "finding has no proof; goal stays open",
+                }
+            if not payload.get("traffic_refs"):
+                return {
+                    "ok": False,
+                    "error": (
+                        "finding is not bound to recorded traffic; goal stays open"
+                    ),
                 }
         elif evidence["kind"] == "fact":
             payload = evidence["payload"]
@@ -414,6 +425,14 @@ class Planner:
                 return {
                     "ok": False,
                     "error": "fact has no verified evidence; goal stays open",
+                }
+            if not payload.get("traffic_refs") or not payload.get("evidence_verified"):
+                return {
+                    "ok": False,
+                    "error": (
+                        "fact is not bound to recorded traffic with a verified "
+                        "quote; goal stays open"
+                    ),
                 }
         else:
             return {"ok": False, "error": f"{evidence['kind']} cannot prove a goal"}
@@ -578,6 +597,7 @@ class Planner:
                             "title": f["title"],
                             "severity": f["payload"].get("severity"),
                             "proven": f["payload"].get("proven"),
+                            "traffic_refs": f["payload"].get("traffic_refs", []),
                             "evidence": str(f["payload"].get("evidence", ""))[:600],
                         }
                         for f in self.graph.findings(self.exp_id)

@@ -69,6 +69,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--skip-ownership", action="store_true")
     parser.add_argument(
+        "--sandbox",
+        choices=["auto", "container", "local"],
+        default="auto",
+        help=(
+            "Where bash runs: container (Docker/Podman, no network), local, "
+            "or auto (container if usable, else local). Default: auto."
+        ),
+    )
+    parser.add_argument("--sandbox-image", default=None)
+    parser.add_argument(
         "--mcp",
         action="append",
         default=[],
@@ -155,6 +165,8 @@ def main(argv: list[str] | None = None) -> int:
         max_tokens=args.max_tokens,
         max_seconds=args.max_minutes * 60.0,
         resume=args.resume,
+        sandbox=args.sandbox,
+        sandbox_image=args.sandbox_image,
         progress=lambda msg: print(msg, flush=True),
     )
 
@@ -200,10 +212,13 @@ def main(argv: list[str] | None = None) -> int:
             f"{summary['safety'].get('max_requests')}"
         )
     print(f"Coverage: {summary['coverage']['tested']}/{summary['coverage']['total']} assets tested")
+    print(f"Recorded traffic exchanges: {summary.get('traffic_exchanges', 0)}")
     print(f"Findings: {len(summary['findings'])}")
     for finding in summary["findings"]:
         mark = "proven" if finding["proven"] else "claimed only"
-        print(f"  [{finding['severity']}] {finding['title']} ({mark})")
+        refs = finding.get("traffic_refs") or []
+        bound = f", bound {refs[0]}" if refs else ""
+        print(f"  [{finding['severity']}] {finding['title']} ({mark}{bound})")
     for goal in summary["goals"]:
         print(f"Goal: {goal['status']} - {goal['title']}")
     print(f"Workspace: {out_dir}")

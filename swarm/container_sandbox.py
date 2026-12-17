@@ -108,6 +108,9 @@ def _build_argv(
     memory: str,
     cpus: str,
     read_only: bool,
+    mounts: list[tuple[str, str, str]] | None = None,
+    workdir: str | None = None,
+    env: dict[str, str] | None = None,
 ) -> list[str]:
     """Build the full ``<runtime> run ...`` argument list."""
     args = [
@@ -125,7 +128,15 @@ def _build_argv(
     ]
     if read_only:
         args.append("--read-only")
-    args.extend(["--tmpfs", TMPFS_OPTIONS, image])
+    args.extend(["--tmpfs", TMPFS_OPTIONS])
+    for host, target, mode in mounts or []:
+        suffix = ":ro" if str(mode).lower() == "ro" else ":rw"
+        args.extend(["-v", f"{host}:{target}{suffix}"])
+    if workdir:
+        args.extend(["-w", str(workdir)])
+    for key, value in (env or {}).items():
+        args.extend(["-e", f"{key}={value}"])
+    args.append(image)
     args.extend(argv)
     return args
 
@@ -160,6 +171,9 @@ def run(
     cpus: str = "1",
     read_only: bool = True,
     name: str | None = None,
+    mounts: list[tuple[str, str, str]] | None = None,
+    workdir: str | None = None,
+    env: dict[str, str] | None = None,
 ) -> ContainerResult:
     """Run ``command`` in a disposable container and return the result.
 
@@ -203,6 +217,9 @@ def run(
         memory=str(memory),
         cpus=str(cpus),
         read_only=read_only,
+        mounts=mounts,
+        workdir=workdir,
+        env=env,
     )
 
     try:

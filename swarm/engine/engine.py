@@ -67,6 +67,8 @@ class Engine:
         max_seconds: float = DEFAULT_MAX_SECONDS,
         resume: bool = False,
         mcp_clients: list[tuple[str, Any]] | None = None,
+        sandbox: str = "auto",
+        sandbox_image: str | None = None,
         progress: Callable[[str], None] | None = None,
     ) -> None:
         self.officer = officer
@@ -86,6 +88,8 @@ class Engine:
         self.max_seconds = max_seconds
         self.resume = resume
         self.mcp_clients = list(mcp_clients or [])
+        self.sandbox = sandbox
+        self.sandbox_image = sandbox_image
         self.progress = progress or (lambda _m: None)
 
         self.usage = Usage()
@@ -208,11 +212,17 @@ class Engine:
     ) -> dict[str, Any]:
         graph = _open_graph(self.db_path)
         workspace = Workspace(self.run_dir / "workers" / intent_id)
+        actor = f"worker-{intent_id[-6:]}"
         tools = UrlTools(
             self.officer,
             workspace,
             target_url=self.target_url,
             authenticator=self.authenticator,
+            traffic_path=self.run_dir / "traffic.db",
+            exp_id=self.exp_id,
+            actor=actor,
+            sandbox=self.sandbox,
+            sandbox_image=self.sandbox_image,
         )
         for name, client in self.mcp_clients:
             tools.add_mcp(
@@ -382,6 +392,17 @@ class Engine:
                     stats = self.officer.summary()
                 except Exception:  # noqa: BLE001
                     stats = None
+            traffic_count = 0
+            try:
+                from ..traffic import TrafficStore
+
+                store = TrafficStore(self.run_dir / "traffic.db")
+                try:
+                    traffic_count = store.count(self.exp_id)
+                finally:
+                    store.close()
+            except Exception:  # noqa: BLE001
+                traffic_count = 0
             return {
                 "exp_id": self.exp_id,
                 "target": self.target_url,
@@ -406,11 +427,13 @@ class Engine:
                         "title": f["title"],
                         "severity": f["payload"].get("severity"),
                         "proven": f["payload"].get("proven", False),
+                        "traffic_refs": f["payload"].get("traffic_refs", []),
                         "evidence": f["payload"].get("evidence", ""),
                     }
                     for f in findings
                 ],
                 "coverage": {"tested": tested, "total": len(assets)},
+                "traffic_exchanges": traffic_count,
                 "workspace": str(self.run_dir),
             }
         finally:

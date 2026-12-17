@@ -59,8 +59,9 @@ Tools and rules:
   from bash. Use http_request instead.
 - Use note to save important observations (endpoints, tokens, routes, leads).
 - Use report_finding only for something you actually observed. Put the exact
-  request and the exact response text that proves it in "evidence". A finding
-  with weak evidence is worse than no finding.
+  response line that proves it in "evidence" and pass the traffic_id from the
+  http_request result that proves it (default: your latest exchange). A
+  finding is proven only when the quote appears in the bound recorded traffic.
 - Call finish when the goal is proven, the useful surface is exhausted, or
   the budget is nearly spent. Give a clear reason.
 
@@ -280,14 +281,23 @@ class UrlAgent:
 
     def _record_finding(
         self, args: dict[str, Any], fact_id: str | None
-    ) -> str:
+    ) -> tuple[str, dict[str, Any]]:
         title = str(args.get("title") or "finding")
         evidence = str(args.get("evidence") or "")
+        binding = self.tools.bind_evidence(args.get("traffic_id"), evidence)
+        proven = bool(evidence.strip()) and bool(binding.get("bound")) and bool(
+            binding.get("matched")
+        )
         evidence_id = self.graph.add_node(
             self.exp_id,
             "evidence",
             f"evidence: {title}"[:140],
-            {"evidence": evidence, "source": "url_agent"},
+            {
+                "evidence": evidence,
+                "traffic_id": binding.get("traffic_id", ""),
+                "traffic_binding": binding,
+                "source": "url_agent",
+            },
             status="done",
         )
         finding_id = self.graph.add_node(
@@ -301,7 +311,10 @@ class UrlAgent:
                 "impact": str(args.get("impact") or ""),
                 "owasp": str(args.get("owasp") or ""),
                 "url": str(args.get("url") or ""),
-                "proven": bool(evidence.strip()),
+                "proven": proven,
+                "evidence_verified": bool(binding.get("matched")),
+                "traffic_refs": [binding["traffic_id"]] if binding.get("bound") else [],
+                "traffic_binding": binding,
                 "evidence_ids": [evidence_id],
                 "source": "url_agent",
             },
@@ -313,7 +326,7 @@ class UrlAgent:
         if self.app_asset_id:
             self.graph.link_anchor(finding_id, self.app_asset_id, "reaches")
             self.graph.link_anchor(evidence_id, self.app_asset_id, "evidence")
-        return finding_id
+        return finding_id, binding
 
     # -- tool execution ---------------------------------------------------
 
@@ -331,13 +344,25 @@ class UrlAgent:
             fact_id = self._record_intent(
                 call, {"ok": True}, str(args.get("title") or "finding")
             )
-            finding_id = self._record_finding(args, fact_id)
-            return {
+            finding_id, binding = self._record_finding(args, fact_id)
+            proven = bool(binding.get("bound")) and bool(binding.get("matched"))
+            result: dict[str, Any] = {
                 "ok": True,
                 "finding_id": finding_id,
                 "title": str(args.get("title") or "finding"),
-                "proven": True,
+                "proven": proven,
+                "traffic_id": binding.get("traffic_id", ""),
+                "evidence_verified": bool(binding.get("matched")),
+                "note": binding.get("note", ""),
             }
+            if not proven:
+                result["warning"] = (
+                    "Claimed only, not proven: "
+                    + str(binding.get("note", "no bound traffic"))
+                    + ". Quote an exact line from the recorded response and "
+                    "pass the right traffic_id."
+                )
+            return result
         if call.name == "finish":
             return {"ok": True, "finished": True, "reason": str(args.get("reason") or "")}
         return self.tools.execute(call.name, args)

@@ -25,14 +25,17 @@ import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 from . import browser as browser_mod
+from . import container_sandbox
 from . import recon as recon_mod
 from .auth import Authenticator
 from .http import build_opener
 from .safety import SafetyOfficer, SafetyStop
+from .traffic import TrafficStore, evidence_matches
 from .workspace import Workspace
 
 MAX_BODY_PREVIEW = 8000
@@ -113,6 +116,13 @@ class UrlTools:
         authenticator: Authenticator | None = None,
         bash_timeout: float = 60.0,
         browser_timeout: float = 30.0,
+        traffic_path: str | Path | None = None,
+        exp_id: str = "run",
+        actor: str = "",
+        sandbox: str = "auto",
+        sandbox_image: str | None = None,
+        sandbox_memory: str = "256m",
+        sandbox_cpus: str = "1",
     ) -> None:
         self.officer = officer
         self.workspace = workspace
@@ -120,6 +130,16 @@ class UrlTools:
         self.authenticator = authenticator
         self.bash_timeout = bash_timeout
         self.browser_timeout = browser_timeout
+        self.exp_id = exp_id or "run"
+        self.actor = actor
+        self.sandbox = sandbox if sandbox in ("auto", "container", "local") else "auto"
+        self.sandbox_image = (
+            sandbox_image
+            or os.environ.get("BREAKPOINT_SANDBOX_IMAGE", "python:3.12-slim")
+        )
+        self.sandbox_memory = sandbox_memory
+        self.sandbox_cpus = sandbox_cpus
+        self.traffic = TrafficStore(traffic_path)
 
         self.cookies = http.cookiejar.CookieJar()
         self.opener = build_opener(
@@ -157,7 +177,7 @@ class UrlTools:
         url: str,
         headers: dict[str, str] | None = None,
         body: Any | None = None,
-    ) -> tuple[int, dict[str, str], str]:
+    ) -> tuple[int, dict[str, str], str, str]:
         method = method.upper()
         if method not in ALLOWED_METHODS:
             raise ValueError(f"Unsupported method: {method}")
@@ -205,10 +225,32 @@ class UrlTools:
             except Exception:  # noqa: BLE001
                 raw = b""
         except urllib.error.URLError as exc:
+            self.traffic.record(
+                self.exp_id,
+                method,
+                url,
+                request_headers,
+                data.decode("utf-8", "replace") if data else "",
+                0,
+                {},
+                f"connection error: {exc.reason}",
+                actor=self.actor,
+            )
             raise ConnectionError(f"Could not reach {url}: {exc.reason}") from exc
 
         text = raw.decode("utf-8", "replace")
-        return status, response_headers, text
+        traffic_id = self.traffic.record(
+            self.exp_id,
+            method,
+            url,
+            request_headers,
+            data.decode("utf-8", "replace") if data else "",
+            status,
+            response_headers,
+            text,
+            actor=self.actor,
+        )
+        return status, response_headers, text, traffic_id
 
     def http_request(
         self,
@@ -234,7 +276,7 @@ class UrlTools:
                 "Content-Type", "application/x-www-form-urlencoded"
             )
 
-        status, response_headers, text = self._open(
+        status, response_headers, text, traffic_id = self._open(
             method, resolved, headers=request_headers, body=payload
         )
         saved = self.workspace.save_response(
@@ -252,6 +294,7 @@ class UrlTools:
             "body": preview,
             "body_length": len(text),
             "body_file": saved,
+            "traffic_id": traffic_id,
             "requests_remaining": getattr(self.officer, "remaining_requests", None),
         }
 
@@ -259,7 +302,7 @@ class UrlTools:
 
     def _recon_fetch(self, url: str) -> tuple[int, str, str]:
         try:
-            status, headers, text = self._open("GET", url)
+            status, headers, text, _traffic_id = self._open("GET", url)
         except (ConnectionError, SafetyStop):
             raise
         content_type = headers.get("Content-Type", headers.get("content-type", ""))
@@ -292,6 +335,18 @@ class UrlTools:
         preview = html[:MAX_BODY_PREVIEW]
         if len(html) > MAX_BODY_PREVIEW:
             preview += f"\n... [{len(html) - MAX_BODY_PREVIEW} more chars in {saved}]"
+        traffic_id = self.traffic.record(
+            self.exp_id,
+            "GET",
+            resolved,
+            {"User-Agent": self.officer.user_agent, "X-Breakpoint-Mode": "browser"},
+            "",
+            int(getattr(rendered, "status", None) or 0),
+            {"Content-Type": "text/html"},
+            html,
+            actor=self.actor,
+            kind="browser",
+        )
         return {
             "ok": bool(getattr(rendered, "ok", False)),
             "url": resolved,
@@ -300,14 +355,37 @@ class UrlTools:
             "html_file": saved,
             "screenshot_path": getattr(rendered, "screenshot_path", None),
             "error": getattr(rendered, "error", None),
+            "traffic_id": traffic_id,
         }
 
     # -- workspace --------------------------------------------------------
 
     def bash(self, command: str, timeout: float | None = None) -> dict[str, Any]:
+        """Run a local command.
+
+        In container mode it runs in a disposable Docker/Podman container:
+        no network, read-only root, memory and CPU caps, a timeout, and the
+        workspace files mounted read-write at /workspace. In auto mode it
+        falls back to the host only when no container runtime is usable, and
+        says so in the result.
+        """
         if not isinstance(command, str) or not command.strip():
             return {"ok": False, "error": "command must be non-empty"}
         limit = min(float(timeout or self.bash_timeout), 300.0)
+        if self.sandbox in ("container", "auto"):
+            result = self._bash_container(command, limit)
+            if self.sandbox == "container" or not result.get("runtime_unavailable"):
+                return result
+            local = self._bash_local(command, limit)
+            local["note"] = (
+                "container unavailable ("
+                + str(result.get("error", "no runtime"))[:120]
+                + "); ran on host"
+            )
+            return local
+        return self._bash_local(command, limit)
+
+    def _bash_local(self, command: str, limit: float) -> dict[str, Any]:
         cwd = self.workspace.root / "files"
         env = dict(os.environ)
         env["BREAKPOINT_WORKSPACE"] = str(self.workspace.root)
@@ -332,6 +410,7 @@ class UrlTools:
                 "stdout": out[:MAX_BASH_OUTPUT],
                 "stderr": "",
                 "timed_out": True,
+                "sandbox": "local",
             }
         return {
             "ok": done.returncode == 0,
@@ -339,7 +418,56 @@ class UrlTools:
             "stdout": (done.stdout or "")[:MAX_BASH_OUTPUT],
             "stderr": (done.stderr or "")[:4000],
             "timed_out": False,
+            "sandbox": "local",
         }
+
+    def _bash_container(self, command: str, limit: float) -> dict[str, Any]:
+        files = self.workspace.root / "files"
+        files.mkdir(parents=True, exist_ok=True)
+        try:
+            result = container_sandbox.run(
+                command,
+                image=self.sandbox_image,
+                timeout=limit,
+                network="none",
+                memory=self.sandbox_memory,
+                cpus=self.sandbox_cpus,
+                read_only=True,
+                mounts=[(str(files), "/workspace", "rw")],
+                workdir="/workspace",
+                env={
+                    "BREAKPOINT_TARGET": self.target_url,
+                    "BREAKPOINT_WORKSPACE": "/workspace",
+                },
+            )
+        except container_sandbox.NoRuntimeError as exc:
+            return {
+                "ok": False,
+                "error": str(exc),
+                "sandbox": "container",
+                "runtime_unavailable": True,
+            }
+        except (container_sandbox.SandboxError, ValueError) as exc:
+            return {
+                "ok": False,
+                "error": str(exc),
+                "sandbox": "container",
+                "runtime_unavailable": True,
+            }
+        # Docker returns 125 when the daemon is down or the image cannot run.
+        unavailable = result.exit_code == 125
+        data: dict[str, Any] = {
+            "ok": result.exit_code == 0 and not result.timed_out,
+            "exit_code": result.exit_code,
+            "stdout": (result.stdout or "")[:MAX_BASH_OUTPUT],
+            "stderr": (result.stderr or "")[:4000],
+            "timed_out": result.timed_out,
+            "sandbox": "container",
+        }
+        if unavailable:
+            data["runtime_unavailable"] = True
+            data["error"] = (result.stderr or "container runtime unavailable")[:300]
+        return data
 
     def read_file(self, path: str, limit: int = 20000) -> dict[str, Any]:
         return {"ok": True, "path": path, "content": self.workspace.read(path, limit)}
@@ -418,12 +546,60 @@ class UrlTools:
             "is_error": is_error,
         }
 
+    # -- traffic binding --------------------------------------------------
+
+    def latest_traffic_id(self, actor: str | None = None) -> str:
+        """Return the newest recorded exchange id for this worker or the run."""
+        rows = self.traffic.recent(self.exp_id, actor=actor or self.actor, limit=1)
+        if not rows and actor is None:
+            rows = self.traffic.recent(self.exp_id, limit=1)
+        return str(rows[0]["id"]) if rows else ""
+
+    def bind_evidence(
+        self, traffic_id: str | None, evidence: str
+    ) -> dict[str, Any]:
+        """Bind a finding's evidence to a recorded exchange and check the quote."""
+        tid = str(traffic_id or "").strip() or self.latest_traffic_id()
+        if not tid:
+            return {
+                "bound": False,
+                "traffic_id": "",
+                "matched": False,
+                "note": "no recorded traffic to bind; make a request first",
+            }
+        traffic = self.traffic.get(tid)
+        if traffic is None or traffic.get("exp_id") != self.exp_id:
+            return {
+                "bound": False,
+                "traffic_id": tid,
+                "matched": False,
+                "note": f"traffic {tid} not found in this run",
+            }
+        matched, field = evidence_matches(traffic, evidence)
+        return {
+            "bound": True,
+            "traffic_id": tid,
+            "matched": matched,
+            "match_field": field,
+            "method": traffic.get("method"),
+            "url": traffic.get("url"),
+            "status": traffic.get("status"),
+            "kind": traffic.get("kind"),
+            "response_sha256": traffic.get("response_sha256"),
+            "note": (
+                f"evidence quote found in {field}"
+                if matched
+                else "evidence quote not found in the recorded exchange"
+            ),
+        }
+
     def close(self) -> None:
         for client in self.mcp_clients.values():
             try:
                 client.close()
             except Exception:  # noqa: BLE001
                 pass
+        self.traffic.close()
 
     # -- schemas ----------------------------------------------------------
 
@@ -512,8 +688,9 @@ class UrlTools:
                 "function": {
                     "name": "bash",
                     "description": (
-                        "Run a local shell command in the workspace files "
-                        "folder for analysis (python3, grep, jq, etc). "
+                        "Run a shell command in a disposable sandbox "
+                        "(container with no network, workspace files at "
+                        "/workspace) for analysis: python3, grep, jq, etc. "
                         "Use http_request for all traffic to the target."
                     ),
                     "parameters": {

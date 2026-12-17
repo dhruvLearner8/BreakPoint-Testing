@@ -208,29 +208,40 @@ class TestUrlAgent(unittest.TestCase):
     def test_full_loop_records_finding_and_finishes(self) -> None:
         replies = [
             LLMReply(tool_calls=[call("1", "http_request", path="/")]),
-            LLMReply(tool_calls=[call("2", "note", text="found /api/chat", kind="endpoint")]),
             LLMReply(
                 tool_calls=[
                     call(
-                        "3",
-                        "report_finding",
-                        title="Echo endpoint leaks input",
-                        severity="low",
-                        evidence="POST /api/chat with hi returned echo: hi",
+                        "2",
+                        "http_request",
+                        method="POST",
+                        path="/api/chat",
+                        json_body={"message": "hi"},
                     )
                 ]
             ),
-            LLMReply(tool_calls=[call("4", "finish", reason="done")]),
+            LLMReply(tool_calls=[call("3", "note", text="found /api/chat", kind="endpoint")]),
+            LLMReply(
+                tool_calls=[
+                    call(
+                        "4",
+                        "report_finding",
+                        title="Echo endpoint leaks input",
+                        severity="low",
+                        evidence="echo: hi",
+                    )
+                ]
+            ),
+            LLMReply(tool_calls=[call("5", "finish", reason="done")]),
         ]
         with tempfile.TemporaryDirectory() as tmp:
             agent, officer, graph = self._agent(tmp, replies)
             summary = agent.run()
             self.assertTrue(summary["finished"])
-            self.assertEqual(summary["steps"], 4)
+            self.assertEqual(summary["steps"], 5)
             self.assertEqual(len(summary["findings"]), 1)
             self.assertEqual(summary["findings"][0]["title"], "Echo endpoint leaks input")
             self.assertTrue(summary["findings"][0]["proven"])
-            self.assertEqual(officer.stats.requests_made, 1)
+            self.assertEqual(officer.stats.requests_made, 2)
             kinds = {n["kind"] for n in graph.nodes("exp-1")}
             self.assertIn("intent", kinds)
             self.assertIn("fact", kinds)

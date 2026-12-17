@@ -42,6 +42,12 @@ Rules:
   intent is answered or your budget is nearly spent.
 - As soon as a response proves a vulnerability (a leaked prompt, a secret, or
   private data), call report_finding on the very next turn, then finish.
+- Every http_request and browser result includes a traffic_id. That exchange
+  is recorded verbatim. When you call report_finding or record_fact, pass the
+  traffic_id of the exchange that proves it (if omitted, the latest exchange
+  from your worker is bound). In evidence, copy the exact response line.
+  A finding is proven only when the quote appears in the bound exchange;
+  otherwise it is "claimed only" and cannot close the goal.
 
 Write back before you stop:
 1. record_fact: ONE consolidated fact for this intent. summary is one sentence;
@@ -76,6 +82,10 @@ WRITE_TOOLS = [
                     "summary": {"type": "string"},
                     "detail": {"type": "string"},
                     "evidence": {"type": "string"},
+                    "traffic_id": {
+                        "type": "string",
+                        "description": "Recorded exchange that proves this fact.",
+                    },
                     "confidence": {
                         "type": "string",
                         "enum": ["observed", "inferred"],
@@ -105,6 +115,13 @@ WRITE_TOOLS = [
                     "impact": {"type": "string"},
                     "owasp": {"type": "string"},
                     "url": {"type": "string"},
+                    "traffic_id": {
+                        "type": "string",
+                        "description": (
+                            "traffic_id of the recorded exchange that proves "
+                            "this finding (default: your latest exchange)."
+                        ),
+                    },
                 },
                 "required": ["title", "severity", "evidence"],
             },
@@ -222,7 +239,11 @@ class Worker:
         evidence: str = "",
         confidence: str = "inferred",
         conclusion: bool = False,
+        traffic_id: str | None = None,
     ) -> str:
+        binding: dict[str, Any] = {"bound": False, "matched": False}
+        if evidence or traffic_id:
+            binding = self.tools.bind_evidence(traffic_id, evidence)
         fact_id = self.graph.add_node(
             self.exp_id,
             "fact",
@@ -234,6 +255,9 @@ class Worker:
                 "confidence": confidence,
                 "ok": True,
                 "conclusion": conclusion,
+                "traffic_refs": [binding["traffic_id"]] if binding.get("bound") else [],
+                "evidence_verified": bool(binding.get("matched")),
+                "traffic_binding": binding,
                 "intent_id": self.intent_id,
                 "source": "worker",
                 "worker": self.name,
@@ -246,14 +270,24 @@ class Worker:
         self.facts.append(fact_id)
         return fact_id
 
-    def _finding(self, args: dict[str, Any]) -> str:
+    def _finding(self, args: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         title = str(args.get("title") or "finding")
         evidence = str(args.get("evidence") or "")
+        binding = self.tools.bind_evidence(args.get("traffic_id"), evidence)
+        proven = bool(evidence.strip()) and bool(binding.get("bound")) and bool(
+            binding.get("matched")
+        )
         evidence_id = self.graph.add_node(
             self.exp_id,
             "evidence",
             f"evidence: {title}"[:140],
-            {"evidence": evidence, "intent_id": self.intent_id, "source": "worker"},
+            {
+                "evidence": evidence,
+                "traffic_id": binding.get("traffic_id", ""),
+                "traffic_binding": binding,
+                "intent_id": self.intent_id,
+                "source": "worker",
+            },
             status="done",
         )
         finding_id = self.graph.add_node(
@@ -267,7 +301,10 @@ class Worker:
                 "impact": str(args.get("impact") or ""),
                 "owasp": str(args.get("owasp") or ""),
                 "url": str(args.get("url") or ""),
-                "proven": bool(evidence.strip()),
+                "proven": proven,
+                "evidence_verified": bool(binding.get("matched")),
+                "traffic_refs": [binding["traffic_id"]] if binding.get("bound") else [],
+                "traffic_binding": binding,
                 "evidence_ids": [evidence_id],
                 "intent_id": self.intent_id,
                 "source": "worker",
@@ -281,7 +318,7 @@ class Worker:
             self.graph.link_anchor(finding_id, self.app_asset_id, "reaches")
             self.graph.link_anchor(evidence_id, self.app_asset_id, "evidence")
         self.findings.append(finding_id)
-        return finding_id
+        return finding_id, binding
 
     def _run_tool(self, call: ToolCall) -> dict[str, Any]:
         args = call.arguments if isinstance(call.arguments, dict) else {}
@@ -300,19 +337,39 @@ class Worker:
                     detail=str(args.get("detail") or ""),
                     evidence=evidence,
                     confidence=confidence,
+                    traffic_id=args.get("traffic_id"),
                 )
-                return {"ok": True, "fact_id": fact_id}
+                fact = self.graph.get_node(fact_id) or {}
+                payload = fact.get("payload", {})
+                return {
+                    "ok": True,
+                    "fact_id": fact_id,
+                    "traffic_id": payload.get("traffic_binding", {}).get("traffic_id", ""),
+                    "evidence_verified": payload.get("evidence_verified", False),
+                }
             if name == "report_finding":
                 evidence = str(args.get("evidence") or "").strip()
                 if not evidence:
                     return {"ok": False, "error": "report_finding needs evidence"}
-                finding_id = self._finding(args)
-                return {
+                finding_id, binding = self._finding(args)
+                proven = bool(binding.get("bound")) and bool(binding.get("matched"))
+                result: dict[str, Any] = {
                     "ok": True,
                     "finding_id": finding_id,
                     "title": str(args.get("title") or "finding"),
-                    "proven": True,
+                    "proven": proven,
+                    "traffic_id": binding.get("traffic_id", ""),
+                    "evidence_verified": bool(binding.get("matched")),
+                    "note": binding.get("note", ""),
                 }
+                if not proven:
+                    result["warning"] = (
+                        "Claimed only, not proven: "
+                        + str(binding.get("note", "no bound traffic"))
+                        + ". Quote an exact line from the recorded response and "
+                        "pass the right traffic_id, then report again if needed."
+                    )
+                return result
             if name == "insert_asset":
                 kind = str(args.get("kind") or "endpoint")
                 key = str(args.get("key") or "").strip()
@@ -359,9 +416,20 @@ class Worker:
                 f"{len(result.get('api_paths', {}))} api paths"
             )
         if name == "record_fact":
-            return f"fact recorded: {result.get('fact_id')}"
+            return (
+                f"fact recorded: {result.get('fact_id')} "
+                f"(verified={result.get('evidence_verified')})"
+            )
         if name == "report_finding":
-            return f"finding recorded: {_short(result.get('title', ''), 80)}"
+            mark = (
+                f"proven, {result.get('traffic_id')}"
+                if result.get("proven")
+                else "claimed only"
+            )
+            return (
+                f"finding recorded ({mark}): "
+                f"{_short(result.get('title', ''), 80)}"
+            )
         if name == "insert_asset":
             return f"asset recorded: {result.get('kind')} {_short(result.get('key', ''), 80)}"
         if name == "finish":
